@@ -1,7 +1,7 @@
 import { MODULE_ID, sanitizeConfig } from "./config.mjs";
 import {
   armTransition, cancelTransition, noteSceneActivation, preloadImages, registerSocket, registerSplashState, runTransition,
-  runTransitionBarrier, syncIdForScene, transitionReadyOnly, transitionSyncId,
+  runTransitionBarrier, sawSceneActivation, syncIdForScene, transitionReadyOnly, transitionSyncId,
 } from "./play.mjs";
 import { onAirPresetId, onPresetsChanged, previewTicker, registerTickerState, restoreTicker, startTicker, stopTicker, tickerDebug, toggleTicker } from "./ticker-play.mjs";
 import { attachNewspaper, cancelNewspaper, newspaperDebug, onTearDownNewspaper, previewNewspaper, resolveNewspaperFor, runNewspaper, warmNewspaperFont } from "./newspaper-play.mjs";
@@ -17,16 +17,21 @@ const apps = () => import("./apps.mjs");
 let sceneTab = null, sceneTabMod = null;
 const loadSceneTab = () => (sceneTab ??= import("./scene-tab.mjs").then((m) => (sceneTabMod = m)));
 
-/** Które sceny mają przejście i kiedy: tylko gdy rozstrzygnięcie sceny jest ważne (preset, obrazy). */
-function resolveFor(scene, trigger) {
+/**
+ * Które sceny mają przejście i kiedy: tylko gdy rozstrzygnięcie sceny jest ważne (preset, obrazy). `fresh` = ten klient
+ * widział aktywację albo to pierwsze rysowanie płótna po wejściu (spóźniony gracz) — wyzwalacz „przy aktywacji” nie gra
+ * przy zwykłym powrocie do już aktywnej sceny.
+ */
+function resolveFor(scene, { fresh = true } = {}) {
   const r = resolveScene(scene);
   if (!r) return null;
   if (!game.settings.get(MODULE_ID, "transitions")) return null;
-  if (r.trigger === "activate" && !scene.active) return null;
+  if (r.trigger === "activate" && (!scene.active || !fresh)) return null;
   return r;
 }
 
 let lastSceneId = null;
+let firstDraw = true; // pierwsze canvasInit po wejściu do świata / przeładowaniu
 
 Hooks.once("init", () => {
   registerStore();
@@ -102,12 +107,14 @@ Hooks.on("canvasInit", () => {
   const scene = canvas.scene;
   const sameScene = scene?.id === lastSceneId;
   lastSceneId = scene?.id ?? null;
+  const first = firstDraw;
+  firstDraw = false;
   cancelTransition();
   if (!scene || sameScene) { cancelNewspaper(); return; } // przeładowanie tej samej sceny (np. zmiana ustawień) nie odpala przejścia
   // gazeta: zasłona i zrzut już leżą od canvasTearDown — tu tylko id wspólnego startu
   if (resolveNewspaperFor(scene)) { attachNewspaper(scene, syncIdForScene(scene.id)); return; }
   cancelNewspaper();
-  const r = resolveFor(scene);
+  const r = resolveFor(scene, { fresh: first || sawSceneActivation(scene.id) });
   const syncId = syncIdForScene(scene.id);
   // aktywacja sceny widziana przez ten klient → przejście startuje wspólnie z innymi (syncId), inaczej od razu po przygotowaniu
   if (r) armTransition(r, syncId);

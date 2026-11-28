@@ -420,11 +420,17 @@ export function noteSceneActivation(sceneId) {
   transitionGoSeen.delete(transitionSyncId(sceneId));
 }
 
+/** Ten klient widział aktywację sceny w ciągu ostatnich 2 minut. Tylko sprawdza — wpis zużywa syncIdForScene. */
+export function sawSceneActivation(sceneId) {
+  const at = activations.get(sceneId);
+  return at !== undefined && performance.now() - at < 120000;
+}
+
 /** syncId dla przejścia sceny, jeśli ten klient widział aktywację w ciągu ostatnich 2 minut; inaczej null (bez synchronizacji). */
 export function syncIdForScene(sceneId) {
-  const at = activations.get(sceneId);
+  const seen = sawSceneActivation(sceneId);
   activations.delete(sceneId);
-  return at !== undefined && performance.now() - at < 120000 ? transitionSyncId(sceneId) : null;
+  return seen ? transitionSyncId(sceneId) : null;
 }
 
 function reportTransitionReady(id) {

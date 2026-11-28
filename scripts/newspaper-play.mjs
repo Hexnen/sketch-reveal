@@ -10,7 +10,7 @@ import {
   DEFAULT_NEWSPAPER, HOLD_MS, NEWSPAPER_DEFAULT_TEXT, NEWSPAPER_LIMITS, NEWSPAPER_SLOTS, SHOT_CAP, cameraEase, clusterRects, coverView, createNewspaper,
   detailSpots, newspaperText, photoCrop, prefersReducedMotion, prewarmNewspaper, REVEAL_ZOOM, revealCameraMs, sameRect, sanitizeNewspaper, shotFrame, usDate,
 } from "./fx/newspaper.mjs";
-import { awaitTransitionGo, prepareTransitionSync, transitionReadyOnly } from "./play.mjs";
+import { awaitTransitionGo, prepareTransitionSync, sawSceneActivation, transitionReadyOnly } from "./play.mjs";
 import { clientPerf, getPreset, resolveNewspaper } from "./store.mjs";
 import { uiBounds } from "./ticker-play.mjs";
 
@@ -27,12 +27,15 @@ const SHOT_MAX_W = 1280;
 let cur = null;   // { np, overlay, sceneId, syncId, attached, preview, guard, closed, close() }
 let last = {};    // diagnostyka ostatniego przebiegu
 
-/** Ta scena gra „gazetę” (preset tego rodzaju, przejścia włączone, wyzwalacz spełniony). */
-export function resolveNewspaperFor(scene) {
+/**
+ * Ta scena gra „gazetę” (preset tego rodzaju, przejścia włączone, wyzwalacz spełniony). `fresh` = ten klient widział
+ * aktywację sceny: wyzwalacz „przy aktywacji” nie gra przy zwykłym powrocie do już aktywnej sceny.
+ */
+export function resolveNewspaperFor(scene, { fresh = true } = {}) {
   const r = resolveNewspaper(scene);
   if (!r) return null;
   if (!game.settings.get(MODULE_ID, "transitions")) return null;
-  if (r.trigger === "activate" && !scene.active) return null;
+  if (r.trigger === "activate" && (!scene.active || !fresh)) return null;
   return r;
 }
 
@@ -307,7 +310,7 @@ export function onTearDownNewspaper(options) {
   const next = options?.nextScene;
   cancelNewspaper();
   if (!next || next.id === canvas.scene?.id) return; // przeładowanie tej samej sceny nie odpala przejścia
-  const r = resolveNewspaperFor(next);
+  const r = resolveNewspaperFor(next, { fresh: sawSceneActivation(next.id) });
   if (!r) return;
   stage(r.newspaper, { sceneId: next.id });
 }
