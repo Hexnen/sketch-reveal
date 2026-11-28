@@ -313,6 +313,22 @@ export class RevealPlayer {
       this[k] = null;
     }
     this.effectCanvas = this.introCanvas = null;
+    this._stage = null;
+    if (this._shown) { this._disposeLayers(this._shown); this._shown = null; }
+  }
+
+  /** Zabiera bieżący komplet warstw z pól (pola → null) razem z jego węzłami DOM. */
+  _takeLayers(nodes) {
+    const set = { nodes };
+    for (const k of ["effect", "intro", "glow", "residue", "effectCanvas", "introCanvas"]) { set[k] = this[k]; this[k] = null; }
+    this._stage = null;
+    return set;
+  }
+
+  /** Sprząta komplet z _takeLayers: najpierw węzły z DOM (F1), potem dispose(). */
+  _disposeLayers(set) {
+    for (const n of set.nodes ?? []) n.remove();
+    for (const k of ["effect", "intro", "glow", "residue"]) { try { set[k]?.dispose?.(); } catch { /* */ } }
   }
 
   /** (Re)buduje efekt, ślad szkicu, rozbłysk i nakładkę szkicu na kopii obrazów o boku `side` (0 = pełne). */
@@ -325,7 +341,18 @@ export class RevealPlayer {
     const cfg = this.cfg, pics = await this._scaledImages(side), scale = pics.scale;
     if (stale()) return;
     const sketch = pics.sketch.src, painted = pics.painted.src, pw = imgW(painted), ph = imgH(painted);
-    this._teardownLayers();
+    // Przebudowa w trakcie odtwarzania (auto-jakość): stare warstwy zostają na ekranie i dalej się renderują (_apply czyta
+    // `_shown`), a nowe powstają w niewidocznym `stage` i wchodzą na ich miejsce dopiero gotowe (po whenReady) — bez pustej
+    // klatki i bez nakładki szkicu cofniętej do p=0 na czas ponownej wektoryzacji.
+    let host = this.cam, stage = null;
+    if (this._built) {
+      if (!this._shown) this._shown = this._takeLayers([...this.cam.children]);
+      else this._disposeLayers(this._takeLayers(this._stage ? [this._stage] : [])); // nowsza przebudowa: porzuć niedokończony komplet poprzedniej
+      stage = this._stage = document.createElement("div");
+      stage.style.cssText = "position:absolute;inset:0;visibility:hidden;pointer-events:none";
+      this.cam.append(stage);
+      host = stage;
+    } else this._teardownLayers();
     this._side = side;
     const sw = (p) => (typeof p.paperScale === "number" ? { ...p, paperScale: p.paperScale * scale } : p); // ziarno papieru w uv jak w oryginale
     const params = effectParamsOf(cfg);
@@ -333,7 +360,7 @@ export class RevealPlayer {
 
     // efekt koloru (w trybie nakładania dostaje biały arkusz zamiast szkicu — szkic rysuje nakładka)
     this.effectCanvas = mkCanvas("sr-effect");
-    this.cam.append(this.effectCanvas);
+    host.append(this.effectCanvas);
     this.effectCanvas.width = pw; this.effectCanvas.height = ph;
     this.effect = Core.getEffect(cfg.effectId).create(this.effectCanvas);
     const effSketch = this.overlap ? await blankImage(pw, ph, this._owned) : sketch;
@@ -344,18 +371,19 @@ export class RevealPlayer {
     // szew nakładki z klatką p=0 efektu: odczyt w tym samym zadaniu co setImages (jak dawniej) — późniejsze przerwy (F5)
     // nie mogą zmienić klatki, którą czyta (asynchroniczny preprocessing efektu biegnie dalej między zadaniami)
     const seam = cfg.intro.enabled && this.sec > 0 && !this.overlap ? this._seamPixels(pw, ph) : null;
-    this.coverage = createCoverageProvider(() => this.effect, cfg.effectId);
+    const eff = this.effect; // pokrycie należy do efektu TEGO kompletu (pole `effect` dostanie nowszy przy przebudowie)
+    this.coverage = createCoverageProvider(() => eff, cfg.effectId);
     await step();
     if (stale()) return;
 
     // ślad szkicu pod malunkiem
     if (cfg.residue > 0) {
-      this.residue = createResidue({ host: this.cam, sketchImage: sketch, percent: cfg.residue, onBlendChange: () => this._isolate() });
+      this.residue = createResidue({ host, sketchImage: sketch, percent: cfg.residue, onBlendChange: () => this._isolate() });
     }
     // rozbłysk
     if (this.glowSec > 0) {
       this.glow = createGlowLayer({
-        host: this.cam, images: { sketch, painted }, params: this.glowOpts.params, effectCanvas: this.effectCanvas,
+        host, images: { sketch, painted }, params: this.glowOpts.params, effectCanvas: this.effectCanvas,
         coverage: this.coverage, hints: this.hints, hintsStrict: this.hintsStrict,
       });
       await step();
@@ -364,7 +392,7 @@ export class RevealPlayer {
     // nakładka rysowania szkicu
     if (cfg.intro.enabled && this.sec > 0) {
       this.introCanvas = mkCanvas("sr-intro");
-      this.cam.append(this.introCanvas);
+      host.append(this.introCanvas);
       Object.assign(this.introCanvas.style, oversampleStyle(this.camera, this.aspect) ?? {});
       let it = null;
       try {
@@ -388,7 +416,16 @@ export class RevealPlayer {
     if (this.intro?.isReady?.() === false) waits.push(this.intro.whenReady?.().catch(() => {}));
     if (this.glow) waits.push(this.glow.whenReady());
     await Promise.all(waits);
-    if (!stale()) this._built = true;
+    if (stale()) return;
+    if (stage) { // zamiana: nowe węzły do kamery (za starymi), stare precz, potem stage
+      for (const n of [...stage.children]) this.cam.append(n);
+      stage.remove(); this._stage = null;
+      const old = this._shown; this._shown = null;
+      if (old) this._disposeLayers(old);
+      this._isolate();
+      this._lastP = NaN;
+    }
+    this._built = true;
   }
 
   /** Faza szkicu niedostępna: bez niej przelicz CAŁĄ oś (total, glowStart, kamera); w trybie nakładania efekt dostał biały arkusz — wróć do prawdziwego szkicu. */
@@ -403,7 +440,7 @@ export class RevealPlayer {
   }
 
   _isolate() {
-    const blend = !!this.residue?.blendMode;
+    const blend = !!(this._shown ?? this).residue?.blendMode;
     this.cam.style.isolation = sceneIsolation(this.glowSec > 0, blend, this.overlap);
   }
 
@@ -451,25 +488,26 @@ export class RevealPlayer {
     if (p === this._lastP && this._lastM && over > 0) {
       const m = this._lastM;
       try {
-        this.glow?.update(m.glowProgress, m.glowVisible, m.glowIdle + over, m.effectProgress);
+        (this._shown ?? this).glow?.update(m.glowProgress, m.glowVisible, m.glowIdle + over, m.effectProgress);
         this.cameraCtl.update(p, over);
       } catch (e) { console.warn("sketch-reveal | live", e); }
       return;
     }
     const m = this._at(p);
     this._lastP = p; this._lastM = m;
+    const L = this._shown ?? this; // w trakcie przebudowy na żywo rysujemy komplet, który jest na ekranie
     try {
-      this.effect.setProgress(m.effectProgress);
-      this.effect.render();
-      if (this.intro) {
-        this.introCanvas.style.opacity = String(m.introOpacity);
-        this.introCanvas.style.display = m.introVisible ? "" : "none";
-        if (m.introVisible) this.intro.render(m.introProgress); else this.intro.release?.();
+      L.effect.setProgress(m.effectProgress);
+      L.effect.render();
+      if (L.intro) {
+        L.introCanvas.style.opacity = String(m.introOpacity);
+        L.introCanvas.style.display = m.introVisible ? "" : "none";
+        if (m.introVisible) L.intro.render(m.introProgress); else L.intro.release?.();
       }
-      this.residue?.update(m.effectProgress);
-      if (this.glow) {
-        this.glow.canvas.style.display = m.glowVisible ? "" : "none";
-        this.glow.update(m.glowProgress, m.glowVisible, m.glowIdle + over, m.effectProgress);
+      L.residue?.update(m.effectProgress);
+      if (L.glow) {
+        L.glow.canvas.style.display = m.glowVisible ? "" : "none";
+        L.glow.update(m.glowProgress, m.glowVisible, m.glowIdle + over, m.effectProgress);
       }
     } catch (e) { console.warn("sketch-reveal | render", e); }
     this.cameraCtl.update(p, over);
@@ -478,7 +516,7 @@ export class RevealPlayer {
   }
 
   /* ---- sterowanie */
-  _liveWanted() { return !!this.glow?.isAlive() || (this.cfg.sway?.live && swayActive(this.cfg.sway) && cameraActive(this.camera)); }
+  _liveWanted() { return !!(this._shown ?? this).glow?.isAlive() || (this.cfg.sway?.live && swayActive(this.cfg.sway) && cameraActive(this.camera)); }
 
   _ensureLoop() {
     if (this._loopOn || this.disposed) return;
