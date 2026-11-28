@@ -1,6 +1,6 @@
 {
   "id": "sketch-reveal",
-  "title": "Sketch Reveal: Splashes & Transitions",
+  "title": "Moinen's Sketch Reveal: Splashes & Transitions",
   "description": "Sketch-to-paint reveal splashes and scene transitions (WebGL effects: spread, speedpaint, strokes, watercolor). Per-scene configuration with overrides, plus a preset manager in the sidebar.",
   "version": "0.2.10",
   "compatibility": {
