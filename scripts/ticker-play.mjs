@@ -44,7 +44,12 @@ function apply(v, restoring) {
   return queue(async () => {
     clearDuty();
     const p = v?.phase === "on" ? getPreset(v.presetId) : null;
-    if (!p || !isTicker(p)) { if (barKey !== "preview") await hide(); return; }
+    if (!p || !isTicker(p)) {
+      // koniec „jednego przebiegu” u dyżurnego GM-a: pasek, który u tego klienta jeszcze leci, kończy sam (szerszy ekran = dłuższy przejazd)
+      const ownPass = v?.passEnded && v.passEnded === barKey && bar?.state === "on" && bar.data?.mode === "once";
+      if (barKey !== "preview" && !ownPass) await hide();
+      return;
+    }
     const data = sanitizeTicker(p.ticker);
     const limitMs = data.mode === "loop" && data.limitMin > 0 ? data.limitMin * 60000 : 0;
     const left = limitMs ? v.at + limitMs - Date.now() : Infinity;
@@ -72,7 +77,8 @@ export async function startTicker(presetId) {
 export async function stopTicker() {
   if (!game.user.isGM) return;
   if (barKey !== "preview") queue(hide); // u siebie od razu, nie czekając na powrót ustawienia
-  if (readState().phase !== "on") return;
+  const s = readState();
+  if (s.phase !== "on" && !s.passEnded) return; // po końcu przebiegu u dyżurnego GM-a pasek może jeszcze lecieć u innych
   return setState({ phase: "off" });
 }
 
@@ -101,7 +107,7 @@ function show(data, { key, presetId, limitLeft, preview = false }) {
     data, reduced: prefersReducedMotion(), lite,
     strings: { live: T("Ticker.Live"), stop: T(preview ? "Ticker.StopPreview" : "Ticker.Stop"), region: T("Ticker.Region") },
     onStop: preview ? () => queue(hide) : gm ? () => stopTicker() : null,
-    onFinish: () => { if (!preview && isDutyGM() && barKey === key) setTimeout(() => endPass(key), 1500); },
+    onFinish: () => { if (!preview && isDutyGM() && barKey === key) setTimeout(() => endPass(key, true), 1500); },
   });
   bar = b; barKey = key; barPresetId = presetId;
   b.setBounds(uiBounds());
@@ -120,10 +126,11 @@ async function hide() {
   if (b) await b.exit();
 }
 
-/** Koniec „jednego przebiegu” — dyżurny GM czyści stan (spóźnieni po przeładowaniu nie zobaczą już paska). */
-function endPass(key) {
+/** Koniec „jednego przebiegu” — dyżurny GM czyści stan (spóźnieni po przeładowaniu nie zobaczą już paska).
+ *  `passEnded`: naturalny koniec przebiegu — klienci, u których ten przebieg jeszcze leci, kończą go sami; bez niego pasek schodzi u wszystkich. */
+function endPass(key, passEnded = false) {
   const s = readState();
-  if (s.phase === "on" && s.id === key) setState({ phase: "off" }).catch(() => {});
+  if (s.phase === "on" && s.id === key) setState(passEnded ? { phase: "off", passEnded: key } : { phase: "off" }).catch(() => {});
 }
 
 function clearDuty() { for (const t of dutyTimers) clearTimeout(t); dutyTimers = []; }
@@ -134,7 +141,7 @@ function armDuty(v, data, limitLeft) {
   if (Number.isFinite(limitLeft)) dutyTimers.push(setTimeout(() => endPass(v.id), Math.max(0, limitLeft)));
   if (data.mode === "once") {
     const est = estimatePassMs(data, Math.max(480, innerWidth * 0.6));
-    dutyTimers.push(setTimeout(() => endPass(v.id), Math.max(0, v.at + est + 15000 - Date.now())));
+    dutyTimers.push(setTimeout(() => endPass(v.id, true), Math.max(0, v.at + est + 15000 - Date.now())));
   }
 }
 

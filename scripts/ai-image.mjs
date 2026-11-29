@@ -180,9 +180,10 @@ function showProgress(title, controller) {
     dlg = new DialogV2({
       window: { title, icon: "fa-solid fa-wand-magic-sparkles" },
       content: `<p class="sr-ai-progress" role="status" aria-live="polite"><i class="fa-solid fa-spinner fa-spin-pulse"></i> ${esc(T("AIGen.Working"))}</p>`,
-      buttons: [{ action: "cancel", label: T("AIGen.Cancel"), icon: "fa-solid fa-xmark", callback: () => { controller.abort(); } }],
-      close: () => { if (!finished) controller.abort(); } // X w nagłówku = anuluj
+      buttons: [{ action: "cancel", label: T("AIGen.Cancel"), icon: "fa-solid fa-xmark", callback: () => { controller.abort(); } }]
     });
+    // X w nagłówku / Escape = anuluj (opcja `close` działa tylko w DialogV2.wait, nie w konstruktorze)
+    dlg.addEventListener("close", () => { if (!finished) controller.abort(); }, { once: true });
     dlg.render({ force: true });
     hook = Hooks.on("renderApplicationV2", (app) => { if (app?.options?.classes?.includes("aiimg-pick")) stop(); });
   } catch (e) { console.warn(`${MODULE_ID} | okienko postępu`, e); }

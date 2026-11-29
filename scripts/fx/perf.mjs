@@ -81,8 +81,16 @@ export function createFpsMeter() {
 
 const f1 = (v) => v.toFixed(1).replace(".", ",");
 
+/** Domyślne (PL) teksty znaczników; w Foundry podawane z lang przez `strings`. */
+export const BADGE_STRINGS = {
+  idle: "bezczynny", frames: "kl.", limit: "limit",
+  autoFull: "auto: pełna jakość", autoPrefix: "auto:", autoWatching: "Auto-jakość czuwa", autoLastChange: "Ostatnia zmiana:",
+  steps: { lite: "lekki napis", "1.5": "podgląd 1,5×", "1": "podgląd 1×" },
+};
+
 /** Znacznik FPS w rogu hosta; odświeża tekst imperatywnie ~4×/s. Zwraca { el, dispose }. */
-export function createFpsBadge(host, meter, limit) {
+export function createFpsBadge(host, meter, limit, strings = {}) {
+  const S = { ...BADGE_STRINGS, ...strings };
   const el = document.createElement("span");
   el.className = "sr-fps-badge";
   host.append(el);
@@ -90,8 +98,8 @@ export function createFpsBadge(host, meter, limit) {
   let lastText = "", lastTone = "";
   const update = () => {
     const s = meter.snapshot();
-    const lim = limit > 0 ? ` · limit ${limit}` : "";
-    const text = s.idle ? `bezczynny${lim}` : `${Math.round(s.fps)} fps · ${f1(s.frameMs)} ms · max ${Math.round(s.worstMs)} ms · JS ${f1(s.workMs)} ms · ${s.frames} kl.${lim}`;
+    const lim = limit > 0 ? ` · ${S.limit} ${limit}` : "";
+    const text = s.idle ? `${S.idle}${lim}` : `${Math.round(s.fps)} fps · ${f1(s.frameMs)} ms · max ${Math.round(s.worstMs)} ms · JS ${f1(s.workMs)} ms · ${s.frames} ${S.frames}${lim}`;
     const tone = s.idle ? "idle" : s.fps < target * 0.9 ? "warn" : "ok";
     if (text !== lastText) { el.textContent = text; lastText = text; }
     if (tone !== lastTone) { el.dataset.tone = tone; lastTone = tone; }
@@ -115,7 +123,7 @@ export function previewSide(res, el, camera = 1) {
 }
 
 /* ---------------------------------------------------------------- auto-jakość (autoQuality.ts) */
-export const AUTO_STEP_LABEL = { lite: "lekki napis", "1.5": "podgląd 1,5×", "1": "podgląd 1×" };
+export const AUTO_STEP_LABEL = BADGE_STRINGS.steps;
 export const AUTO = { sampleMs: 500, downAfter: 6, upAfter: 16, low: 0.85, high: 0.95, graceMs: 2500, oscMs: 10000, backoff0: 30000, backoffMax: 300000, minFrames: 2, slowMs: 15000 };
 
 export function autoLadder(perf) {
@@ -149,19 +157,21 @@ export function autoStep(st, snap, target, maxLevel, now) {
   if (s.low >= AUTO.downAfter && s.level < maxLevel) {
     if (now - s.upAt < AUTO.oscMs) { s.upBlockUntil = now + s.backoff; s.backoff = Math.min(AUTO.backoffMax, s.backoff * 2); }
     s.level++; s.low = 0; s.good = 0; s.changedAt = now;
-    s.reason = `${Math.round(fps)} fps < ${Math.round(AUTO.low * 100)}% z ${target}`;
+    s.reason = `${Math.round(fps)} fps < ${Math.round(AUTO.low * 100)}% × ${target}`;
   } else if (s.good >= AUTO.upAfter && s.level > 0 && now >= s.upBlockUntil) {
     s.level--; s.low = 0; s.good = 0; s.changedAt = now; s.upAt = now;
-    s.reason = `${Math.round(fps)} fps ≥ ${Math.round(AUTO.high * 100)}% z ${target}`;
+    s.reason = `${Math.round(fps)} fps ≥ ${Math.round(AUTO.high * 100)}% × ${target}`;
   }
   return s;
 }
 
 /**
  * Regulator dla podglądu: próbkuje `meter` co 0,5 s, gdy perf.autoQuality. `onChange(effectivePerf, info)` przy zmianie
- * stopnia. Zwraca { badge el, dispose }. Wyłączony → nic nie robi.
+ * stopnia. Zwraca { badge el, dispose }. Wyłączony → nic nie robi. `active()` → false (np. po końcu animacji, gdy pętla
+ * celowo tyka wolniej): próbki pomijane, liczniki wyzerowane. `strings`: teksty znacznika (BADGE_STRINGS).
  */
-export function createAutoQuality({ host, meter, perf, onChange }) {
+export function createAutoQuality({ host, meter, perf, onChange, active = null, strings = {} }) {
+  const S = { ...BADGE_STRINGS, ...strings, steps: { ...BADGE_STRINGS.steps, ...strings.steps } };
   if (!perf.autoQuality) return { dispose() {} };
   const ladder = autoLadder(perf);
   const target = perf.fpsLimit > 0 ? perf.fpsLimit : 60;
@@ -171,12 +181,13 @@ export function createAutoQuality({ host, meter, perf, onChange }) {
   let st = autoInit();
   const paint = () => {
     const down = st.level > 0;
-    el.textContent = down ? `auto: ${ladder.slice(0, st.level).map((s) => AUTO_STEP_LABEL[s]).join(" + ")}` : "auto: pełna jakość";
+    el.textContent = down ? `${S.autoPrefix} ${ladder.slice(0, st.level).map((s) => S.steps[s]).join(" + ")}` : S.autoFull;
     el.dataset.down = down ? "1" : "0";
-    el.title = st.reason ? `Ostatnia zmiana: ${st.reason}` : "Auto-jakość czuwa";
+    el.title = st.reason ? `${S.autoLastChange} ${st.reason}` : S.autoWatching;
   };
   paint();
   const id = setInterval(() => {
+    if (active && !active()) { st = { ...st, low: 0, good: 0 }; return; }
     const prev = st.level;
     st = autoStep(st, meter.snapshot(performance.now()), target, ladder.length, performance.now());
     if (st.level !== prev) { paint(); onChange?.(applyAuto(perf, st.level), { level: st.level, reason: st.reason }); }

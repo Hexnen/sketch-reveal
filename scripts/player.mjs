@@ -12,6 +12,15 @@ import {
 import { createResidue, sceneIsolation } from "./fx/residue.mjs";
 import { createTitle } from "./fx/title.mjs";
 
+/** Teksty znaczników FPS / auto-jakości z lang (poza Foundry, np. w harnessach: domyślne z perf.mjs). */
+function perfBadgeStrings() {
+  const i18n = globalThis.game?.i18n;
+  if (!i18n) return {};
+  const L = (k) => i18n.localize(`SKETCHREVEAL.Perf.Badge.${k}`);
+  return { idle: L("Idle"), frames: L("Frames"), limit: L("Limit"), autoFull: L("AutoFull"), autoPrefix: L("AutoPrefix"),
+    autoWatching: L("AutoWatching"), autoLastChange: L("AutoLastChange"), steps: { lite: L("StepLite"), "1.5": L("Step15"), "1": L("Step1") } };
+}
+
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 /* ---------------------------------------------------------------- obrazy */
@@ -256,9 +265,11 @@ export class RevealPlayer {
     if (this.disposed) return;
 
     // znaczniki wydajności
-    if (this.perfBase.fpsMeter) this.fpsBadge = createFpsBadge(this.container, this.meter, this.perfBase.fpsLimit);
+    const badgeStrings = perfBadgeStrings();
+    if (this.perfBase.fpsMeter) this.fpsBadge = createFpsBadge(this.container, this.meter, this.perfBase.fpsLimit, badgeStrings);
     if (this.perfBase.autoQuality) {
-      this.auto = createAutoQuality({ host: this.container, meter: this.meter, perf: this.perfBase, onChange: (p) => { this.setPerf(p).catch((e) => console.warn("sketch-reveal | setPerf", e)); } });
+      // tylko podczas animacji: po jej końcu żywe światło tyka celowo ~30/20 fps i nie może obniżać jakości
+      this.auto = createAutoQuality({ host: this.container, meter: this.meter, perf: this.perfBase, active: () => this.playing, strings: badgeStrings, onChange: (p) => { this.setPerf(p).catch((e) => console.warn("sketch-reveal | setPerf", e)); } });
     }
     this._apply(0);
   }

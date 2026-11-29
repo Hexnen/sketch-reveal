@@ -165,7 +165,8 @@ import { PREVIEW_RES, sanitizePerf } from "./fx/perf.mjs";
 export function registerPerfSettings() {
   const reg = (key, data) => game.settings.register(MODULE_ID, key, { scope: "client", config: true, ...data });
   const choices = (pairs) => Object.fromEntries(pairs.map(([v, l]) => [String(v), l]));
-  reg("perfPreview", { name: "SKETCHREVEAL.Perf.Preview.Name", hint: "SKETCHREVEAL.Perf.Preview.Hint", type: String, default: "full", choices: choices(PREVIEW_RES) });
+  reg("perfPreview", { name: "SKETCHREVEAL.Perf.Preview.Name", hint: "SKETCHREVEAL.Perf.Preview.Hint", type: String, default: "full",
+    choices: Object.fromEntries(PREVIEW_RES.map(([v]) => [v, `SKETCHREVEAL.Perf.Preview.Choice.${{ full: "Full", "1.5": "Screen15", "1": "Screen1" }[v]}`])) });
   reg("perfFpsLimit", { name: "SKETCHREVEAL.Perf.FpsLimit.Name", hint: "SKETCHREVEAL.Perf.FpsLimit.Hint", type: String, default: "0",
     choices: choices([[0, "—"], [60, "60"], [30, "30"], [24, "24"]]) });
   reg("perfLiteTitle", { name: "SKETCHREVEAL.Perf.LiteTitle.Name", hint: "SKETCHREVEAL.Perf.LiteTitle.Hint", type: Boolean, default: false });
