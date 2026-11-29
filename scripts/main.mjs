@@ -3,7 +3,7 @@ import {
   armTransition, cancelTransition, noteSceneActivation, preloadImages, registerSocket, registerSplashState, runTransition,
   runTransitionBarrier, sawSceneActivation, syncIdForScene, transitionReadyOnly, transitionSyncId,
 } from "./play.mjs";
-import { onAirPresetId, onPresetsChanged, previewTicker, registerTickerState, restoreTicker, startTicker, stopTicker, tickerDebug, toggleTicker } from "./ticker-play.mjs";
+import { onAirPresetId, onPresetsChanged, onUserConnected, previewTicker, registerTickerState, restoreTicker, startTicker, stopTicker, tickerDebug, toggleTicker } from "./ticker-play.mjs";
 import { attachNewspaper, cancelNewspaper, newspaperDebug, onTearDownNewspaper, previewNewspaper, resolveNewspaperFor, runNewspaper, warmNewspaperFont } from "./newspaper-play.mjs";
 import { registerAiTypes } from "./ai-image.mjs";
 import { registerPerfSettings } from "./store.mjs";
@@ -98,6 +98,7 @@ Hooks.once("ready", () => {
     if (globalThis.requestIdleCallback) requestIdleCallback(later, { timeout: 5000 }); else setTimeout(later, 1000);
   }
   Hooks.on("sketchReveal.presets", onPresetsChanged);
+  Hooks.on("userConnected", onUserConnected); // dyżurny GM wyszedł → następny GM przejmuje limity paska
   restoreTicker(); // pasek, który leci, widzą też klienci, którzy weszli później / przeładowali stronę
   // AI Image Gen (opcjonalnie): nasze typy obrazów trafiają do jego okna konfiguracji; kolejność startu modułów jest dowolna
   registerAiTypes();
@@ -132,7 +133,13 @@ Hooks.on("canvasInit", () => {
   const first = firstDraw;
   firstDraw = false;
   cancelTransition();
-  if (!scene || sameScene) { cancelNewspaper(); return; } // przeładowanie tej samej sceny (np. zmiana ustawień) nie odpala przejścia
+  if (!scene || sameScene) { // przeładowanie tej samej sceny (np. zmiana ustawień) nie odpala przejścia
+    cancelNewspaper();
+    // ...ale aktywacja tej sceny i tak zgłasza gotowość, żeby bariera GM-a nie czekała na ten klient 60 s
+    const syncId = scene ? syncIdForScene(scene.id) : null;
+    if (syncId) transitionReadyOnly(syncId);
+    return;
+  }
   // gazeta: zasłona i zrzut już leżą od canvasTearDown — tu tylko id wspólnego startu
   if (resolveNewspaperFor(scene)) { attachNewspaper(scene, syncIdForScene(scene.id)); return; }
   cancelNewspaper();
@@ -145,7 +152,11 @@ Hooks.on("canvasInit", () => {
 });
 Hooks.on("canvasReady", () => { runTransition(); runNewspaper(); });
 // v14: canvasTearDown leci, zanim warstwy starej sceny zostaną zburzone, i zna następną scenę — moment na zrzut „gazety”
-Hooks.on("canvasTearDown", (cv, options) => { cancelTransition(); onTearDownNewspaper(options); });
+Hooks.on("canvasTearDown", (cv, options) => {
+  // puste płótno (scena zdjęta, brak poziomu): v14 pomija wtedy canvasInit — powrót do tej samej sceny to nowe wejście
+  if (!options?.nextScene || !options?.nextLevel) lastSceneId = null;
+  cancelTransition(); onTearDownNewspaper(options);
+});
 
 /* ---- zmiana flag sceny / aktywacja: rozgrzej nowe obrazy */
 Hooks.on("updateScene", (scene, changes, options, userId) => {

@@ -138,6 +138,21 @@ function armDuty(v, data, limitLeft) {
   }
 }
 
+/** GM wszedł / wyszedł: dyżur mógł przejść na innego GM-a — przelicz liczniki dyżuru dla paska, który jest na antenie. */
+export function onUserConnected(user) {
+  if (!user?.isGM || !game.user.isGM) return;
+  queue(async () => {
+    clearDuty();
+    const v = readState();
+    if (v.phase !== "on") return;
+    const p = getPreset(v.presetId);
+    if (!p || !isTicker(p)) { if (isDutyGM()) endPass(v.id); return; }
+    const data = sanitizeTicker(p.ticker);
+    const limitMs = data.mode === "loop" && data.limitMin > 0 ? data.limitMin * 60000 : 0;
+    armDuty(v, data, limitMs ? v.at + limitMs - Date.now() : Infinity);
+  });
+}
+
 /* ---------------------------------------------------------------- aktualizacje na żywo */
 /** Zapis presetów (u wszystkich): pasek na antenie bierze nową listę od następnej zmiany pozycji; usunięty preset → zejście. */
 export function onPresetsChanged() {
