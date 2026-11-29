@@ -54,7 +54,29 @@ Hooks.once("init", () => {
   });
   registerKeysMenu();
   foundry.applications.handlebars.loadTemplates([`modules/${MODULE_ID}/templates/editor.hbs`, `modules/${MODULE_ID}/templates/manager.hbs`]);
+  try { addSceneTab(); } catch (e) { console.warn(`${MODULE_ID} | zakładka sceny`, e); }
 });
+
+/* Zakładka „Reveal” jako prawdziwa zakładka v14: wpis w SceneConfig.TABS (zaraz po „Różne”) i część w SceneConfig.PARTS
+   (pusty szablon przed stopką). Foundry sam ją przełącza, pamięta i rysuje; hook renderSceneConfig (scene-tab.mjs) ją
+   wypełnia, gdy jest pusta — częściowy render, który jej nie dotyczy, zostawia ją z niezapisanymi wartościami. */
+const SCENE_TAB = "sketchreveal";
+function addSceneTab() {
+  const SC = foundry.applications?.sheets?.SceneConfig;
+  if (!SC?.TABS?.sheet?.tabs || !SC.PARTS) return;
+  const tabs = SC.TABS.sheet.tabs;
+  if (!tabs.some((t) => t.id === SCENE_TAB)) {
+    const misc = tabs.findIndex((t) => t.id === "misc");
+    tabs.splice(misc < 0 ? tabs.length : misc + 1, 0, { id: SCENE_TAB, icon: "fa-solid fa-paintbrush", label: "SKETCHREVEAL.Scene.Tab" });
+  }
+  if (!(SCENE_TAB in SC.PARTS)) {
+    // kolejność części ma znaczenie: stopka zostaje ostatnia (usuń i dodaj ten sam obiekt za naszą częścią)
+    const footer = SC.PARTS.footer;
+    if (footer) delete SC.PARTS.footer;
+    SC.PARTS[SCENE_TAB] = { template: `modules/${MODULE_ID}/templates/scene-tab.hbs`, scrollable: [""] };
+    if (footer) SC.PARTS.footer = footer;
+  }
+}
 
 Hooks.once("ready", () => {
   registerSocket();
@@ -171,6 +193,13 @@ Hooks.on("getSceneControlButtons", (controls) => {
 });
 // zakładka sceny: moduł zwykle już załadowany w tle po `ready` (GM) — wtedy wstawienie jest synchroniczne jak dotąd
 Hooks.on("renderSceneConfig", (...args) => {
+  const [, html] = args;
+  const root = html instanceof HTMLElement ? html : html?.[0];
+  if (!game.user.isGM) {
+    // gracz-właściciel sceny nie widzi pustej zakładki (i nie pobiera modułu zakładki)
+    root?.querySelectorAll(`nav [data-tab="${SCENE_TAB}"], .tab[data-tab="${SCENE_TAB}"]`).forEach((el) => el.remove());
+    return;
+  }
   if (sceneTabMod) return sceneTabMod.onRenderSceneConfig(...args);
   loadSceneTab().then((m) => m.onRenderSceneConfig(...args)).catch((e) => console.error(`${MODULE_ID} | zakładka sceny`, e));
 });

@@ -124,7 +124,16 @@ export function sceneBackground(scene) {
  */
 export function resolveScene(scene) {
   const f = sceneFlags(scene);
-  if (!f.enabled || !f.presetId) return null;
+  if (!f.enabled) return null;
+  return resolveSceneWith(scene, f);
+}
+
+/**
+ * To samo co resolveScene, ale z podanych wartości flagi (bez warunku „włączone”): zakładka sceny rozstrzyga tak
+ * swoje NIEZAPISANE pola do podglądu, miniatur i eksportu.
+ */
+export function resolveSceneWith(scene, f) {
+  if (!f?.presetId) return null;
   const preset = getPreset(f.presetId);
   if (!preset || isTicker(preset) || isNewspaper(preset)) return null;
   const sketchUrl = f.sketch || preset.sketch;
