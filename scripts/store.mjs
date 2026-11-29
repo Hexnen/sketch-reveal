@@ -40,6 +40,8 @@ export function registerStore() {
   // onChange (u wszystkich klientów): pasek na antenie i otwarte okna odświeżają się po zapisie presetu
   game.settings.register(MODULE_ID, "presets", { scope: "world", config: false, type: Object, default: {},
     onChange: () => Hooks.callAll("sketchReveal.presets") });
+  // jeden pisarz presetów: operacje (zapis/usunięcie jednego klucza) idą do aktywnego GM-a (S6 worldStore)
+  CONFIG.queries[PRESET_QUERY] = handlePresetQuery;
 }
 
 const userPresets = () => foundry.utils.deepClone(game.settings.get(MODULE_ID, "presets") ?? {});
@@ -85,29 +87,79 @@ export function validHints(arr) {
   return out;
 }
 
-export async function savePreset(p) {
-  if (!game.user.isGM) throw new Error("GM only");
-  const all = userPresets();
-  const id = typeof p.id === "string" && p.id && !p.id.startsWith("builtin-") && Object.hasOwn(all, p.id) ? p.id : foundry.utils.randomID();
+/** Rekord presetu z surowych danych i ustalonego już id (deterministyczne: każda strona pisarza zbuduje to samo). */
+function buildPresetRecord(p, id) {
   const kind = PRESET_KINDS.includes(p.kind) ? p.kind : "splash";
   const name = str(p.name, 120).trim() || (kind === "ticker" ? "News" : kind === "newspaper" ? "Newspaper" : "Reveal");
   // pasek wiadomości i gazeta nie mają obrazów ani efektu — tylko własną konfigurację
-  all[id] = kind === "ticker"
+  return kind === "ticker"
     ? { id, name, kind, sketch: "", painted: "", ticker: sanitizeTicker(p.ticker) }
     : kind === "newspaper"
     ? { id, name, kind, sketch: "", painted: "", newspaper: sanitizeNewspaper(p.newspaper) }
     : { id, name, kind, sketch: str(p.sketch), painted: str(p.painted), config: sanitizeConfig(p.config),
       // podpowiedzi świateł z AI (wykrywa GM w edytorze, gracze tylko je czytają)
       hints: validHints(p.hints), hintsStrict: !!p.hintsStrict };
-  await game.settings.set(MODULE_ID, "presets", all);
+}
+
+/*
+ * Zapis presetów (SR-5, P2): ustawienie świata to jeden string JSON, każdy zapis zastępuje całość. Dawniej każdy GM
+ * robił read-modify-write całego `presets` — dwa zapisy blisko siebie (2 GM-ów albo 2 karty) gubiły jeden preset.
+ * Teraz operacja na JEDNYM kluczu idzie zapytaniem do aktywnego GM-a; tam kolejka, świeży odczyt tuż przed zapisem
+ * i zmiana tylko tego klucza. Zapytanie trafia do każdej karty aktywnego GM-a, więc operacje są idempotentne
+ * (id ustala wołający, rekord budowany deterministycznie): każda karta pisarza stosuje wszystkie operacje na świeżym
+ * stanie, a ostatni zapis każdej z nich zawiera wszystkie zmiany.
+ */
+const PRESET_QUERY = `${MODULE_ID}.presetOp`;
+const PRESET_QUERY_TIMEOUT = 15_000;
+let presetQueue = Promise.resolve();
+
+/** Czysta operacja na kopii mapy presetów: { op: "save", id, data } | { op: "delete", id }. */
+export function applyPresetOp(all, msg) {
+  const id = msg?.id;
+  if (typeof id !== "string" || !id || id.startsWith("builtin-")) throw new Error("bad preset id");
+  if (msg.op === "delete") { delete all[id]; return null; }
+  if (msg.op !== "save") throw new Error("bad preset op");
+  all[id] = buildPresetRecord(msg.data ?? {}, id);
   return all[id];
+}
+
+/** U pisarza: kolejka → świeży odczyt → zmiana jednego klucza → zapis (następna operacja czeka na wylądowanie). */
+function runPresetOp(msg) {
+  const run = presetQueue.then(async () => {
+    const all = userPresets();
+    const out = applyPresetOp(all, msg);
+    await game.settings.set(MODULE_ID, "presets", all);
+    return out;
+  });
+  presetQueue = run.catch(() => {});
+  return run;
+}
+
+async function handlePresetQuery(msg, { user } = {}) {
+  if (!user?.isGM || !game.user.isGM) throw new Error("GM only");
+  return runPresetOp(msg);
+}
+
+async function sendPresetOp(msg) {
+  if (!game.user.isGM) throw new Error("GM only");
+  const writer = game.users.activeGM;
+  if (!writer) throw new Error("no active GM");
+  return writer.query(PRESET_QUERY, msg, { timeout: PRESET_QUERY_TIMEOUT });
+}
+
+export async function savePreset(p) {
+  if (!game.user.isGM) throw new Error("GM only");
+  const all = userPresets();
+  // id ustala wołający (nie pisarz): każda karta pisarza musi zapisać ten sam klucz
+  const id = typeof p.id === "string" && p.id && !p.id.startsWith("builtin-") && Object.hasOwn(all, p.id) ? p.id : foundry.utils.randomID();
+  const data = foundry.utils.deepClone({ ...p, id });
+  return sendPresetOp({ op: "save", id, data });
 }
 
 export async function deletePreset(id) {
   if (!game.user.isGM) return;
-  const all = userPresets();
-  delete all[id];
-  await game.settings.set(MODULE_ID, "presets", all);
+  if (typeof id !== "string" || !id || id.startsWith("builtin-")) return;
+  await sendPresetOp({ op: "delete", id });
 }
 
 /* ---------------------------------------------------------------- scena */
