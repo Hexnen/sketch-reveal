@@ -16,6 +16,7 @@ import { applyNewspaperOverride } from "./fx/newspaper.mjs";
 const TAB = "sketchreveal";
 const F = `flags.${MODULE_ID}`;
 import { T, esc } from "./util.mjs";
+import { getSetting } from "./sync.mjs";
 const aiKey = (scene) => `scene:${scene.id}`;
 const isVideo = (src) => /\.(webm|mp4|m4v|ogv|ogg)$/i.test(String(src).split(/[?#]/)[0]);
 const overrideCountOf = (f) => Object.keys(foundry.utils.flattenObject(f.override ?? {})).length;
@@ -183,7 +184,7 @@ function nowState(scene, d, broken = false) {
   else if (!isNewspaper(p) && broken) { tone = "warn"; main = T("Scene.Now.Broken"); }
   else main = T("Scene.Now.Plays", { when: T(`Trigger.${d.trigger}`), name: p.name, kind: T(`Kind.${p.kind}`) });
   const extra = [];
-  if (tone === "ok" && !game.settings.get(MODULE_ID, "transitions")) extra.push(T("Scene.Now.ClientOff"));
+  if (tone === "ok" && !getSetting("transitions")) extra.push(T("Scene.Now.ClientOff"));
   if (isUnsaved(d, sceneFlags(scene))) extra.push(T("Scene.Now.Unsaved"));
   return { tone, main, extra: extra.join(" ") };
 }

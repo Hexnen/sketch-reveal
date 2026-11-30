@@ -6,6 +6,7 @@ import { NewsBar, avoidBottomUi, bottomObstacles, estimatePassMs, prefersReduced
 import { getPreset, isTicker } from "./store.mjs";
 
 import { T } from "./util.mjs";
+import { isDutyGM, readSetting } from "./sync.mjs";
 const STATE = "tickerState";
 const LAYOUT_MS = 700;
 
@@ -20,11 +21,10 @@ export function registerTickerState() {
   game.settings.register(MODULE_ID, STATE, { scope: "world", config: false, type: Object, default: {}, onChange: (v) => onState(v) });
 }
 
-const readState = () => { try { return game.settings.get(MODULE_ID, STATE) ?? {}; } catch { return {}; } };
+const readState = () => readSetting(STATE, {}) ?? {};
 /** Id presetu, który jest teraz na antenie (albo null). */
 export function onAirPresetId() { const s = readState(); return s.phase === "on" && typeof s.presetId === "string" ? s.presetId : null; }
-/** Jeden GM pilnuje limitów czasu i końca „jednego przebiegu” (żeby kilku GM-ów nie zapisywało stanu naraz). */
-const isDutyGM = () => game.user.isGM && (game.users.activeGM?.id ?? game.user.id) === game.user.id;
+/* Jeden GM pilnuje limitów czasu i końca „jednego przebiegu” (żeby kilku GM-ów nie zapisywało stanu naraz): isDutyGM z sync.mjs. */
 const setState = (v) => game.settings.set(MODULE_ID, STATE, { id: foundry.utils.randomID(), at: Date.now(), ...v });
 
 function onState(v) {
@@ -101,8 +101,7 @@ export function previewTicker(raw) {
 /* ---------------------------------------------------------------- pasek */
 function show(data, { key, presetId, limitLeft, preview = false }) {
   const gm = game.user.isGM;
-  let lite = false;
-  try { lite = !!game.settings.get(MODULE_ID, "perfLiteTitle"); } catch { /* */ }
+  const lite = !!readSetting("perfLiteTitle", false);
   const b = new NewsBar({
     data, reduced: prefersReducedMotion(), lite,
     strings: { live: T("Ticker.Live"), stop: T(preview ? "Ticker.StopPreview" : "Ticker.Stop"), region: T("Ticker.Region") },

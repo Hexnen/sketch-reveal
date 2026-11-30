@@ -5,6 +5,7 @@
    przed każdym renderem. Zapis bez zmian (`sketch-reveal.openrouterKey` w localStorage tej przeglądarki), więc wpisane
    wcześniej klucze dalej działają. Wzór: moinens-ai-gen/scripts/keys-app.mjs. */
 import { MODULE_ID } from "./config.mjs";
+import { readSetting } from "./sync.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -13,7 +14,7 @@ export const KEY_SETTINGS = Object.freeze(["openrouterKey"]);
 const APP_ID = `${MODULE_ID}-keys`;
 
 const has = (key) => game.settings.settings.has(`${MODULE_ID}.${key}`);
-const get = (key) => { try { return game.settings.get(MODULE_ID, key); } catch { return undefined; } };
+const get = (key) => readSetting(key, undefined);
 
 export class SketchRevealKeysApp extends HandlebarsApplicationMixin(ApplicationV2) {
   static DEFAULT_OPTIONS = {

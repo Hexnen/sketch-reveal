@@ -14,6 +14,7 @@ const QUALITY = { painted: 0.88, sketch: 0.95 };
 const IMAGE_EXT = /\.(png|jpe?g|webp|avif|gif|bmp)(\?.*)?$/i;
 
 import { T, esc } from "./util.mjs";
+import { scope } from "./sync.mjs";
 
 /** Surowe API ai-image-gen (moduł aktywny, GM, wersja API ≥ 1 i wszystkie funkcje, których używamy) albo null. */
 function rawApi() {
@@ -167,10 +168,11 @@ function reportError(e) {
  * @returns {() => void} zamknięcie okienka
  */
 function showProgress(title, controller) {
-  let finished = false, dlg = null, hook = null;
+  let finished = false, dlg = null;
+  const hooks = scope();
   const stop = () => {
     finished = true;
-    if (hook !== null) { Hooks.off("renderApplicationV2", hook); hook = null; }
+    hooks.dispose();
     try { dlg?.close({ animate: false }); } catch { /* już zamknięte */ }
     dlg = null;
   };
@@ -184,7 +186,7 @@ function showProgress(title, controller) {
     // X w nagłówku / Escape = anuluj (opcja `close` działa tylko w DialogV2.wait, nie w konstruktorze)
     dlg.addEventListener("close", () => { if (!finished) controller.abort(); }, { once: true });
     dlg.render({ force: true });
-    hook = Hooks.on("renderApplicationV2", (app) => { if (app?.options?.classes?.includes("aiimg-pick")) stop(); });
+    hooks.on("renderApplicationV2", (app) => { if (app?.options?.classes?.includes("aiimg-pick")) stop(); });
   } catch (e) { console.warn(`${MODULE_ID} | okienko postępu`, e); }
   return stop;
 }

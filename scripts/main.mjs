@@ -11,6 +11,7 @@ import { registerPerfSettings } from "./store.mjs";
 import { openKeys, registerKeysMenu } from "./keys-app.mjs";
 import { getPreset, listPresets, registerStore, resolveNewspaper, resolveScene } from "./store.mjs";
 import { warmShaders } from "./fx/shader-warm.mjs";
+import { getSetting, life } from "./sync.mjs";
 
 /* Okna GM-a (menedżer, edytor, eksport, formularze, zakładka sceny) ładowane dopiero, gdy są potrzebne — gracze ich nigdy
    nie otwierają, więc nie pobierają ich przy każdym wejściu do świata (dev/perf-audit.md F8). GM dostaje je w tle po `ready`. */
@@ -26,7 +27,7 @@ const loadSceneTab = () => (sceneTab ??= import("./scene-tab.mjs").then((m) => (
 function resolveFor(scene, { fresh = true } = {}) {
   const r = resolveScene(scene);
   if (!r) return null;
-  if (!game.settings.get(MODULE_ID, "transitions")) return null;
+  if (!getSetting("transitions")) return null;
   if (r.trigger === "activate" && (!scene.active || !fresh)) return null;
   return r;
 }
@@ -34,7 +35,7 @@ function resolveFor(scene, { fresh = true } = {}) {
 let lastSceneId = null;
 let firstDraw = true; // pierwsze canvasInit po wejściu do świata / przeładowaniu
 
-Hooks.once("init", () => {
+life.once("init", () => {
   registerStore();
   game.settings.register(MODULE_ID, "transitions", {
     name: "SKETCHREVEAL.Settings.Transitions.Name", hint: "SKETCHREVEAL.Settings.Transitions.Hint",
@@ -79,7 +80,7 @@ function addSceneTab() {
   }
 }
 
-Hooks.once("ready", () => {
+life.once("ready", () => {
   registerSocket();
   const mod = game.modules.get(MODULE_ID);
   mod.api = {
@@ -100,13 +101,13 @@ Hooks.once("ready", () => {
     const later = () => { apps().catch(() => {}); loadSceneTab().catch(() => {}); };
     if (globalThis.requestIdleCallback) requestIdleCallback(later, { timeout: 5000 }); else setTimeout(later, 1000);
   }
-  Hooks.on("sketchReveal.presets", onPresetsChanged);
-  Hooks.on("userConnected", onUserConnected); // dyżurny GM wyszedł → następny GM przejmuje limity paska
+  life.on("sketchReveal.presets", onPresetsChanged);
+  life.on("userConnected", onUserConnected); // dyżurny GM wyszedł → następny GM przejmuje limity paska
   restoreTicker(); // pasek, który leci, widzą też klienci, którzy weszli później / przeładowali stronę
   // AI Image Gen (opcjonalnie): nasze typy obrazów trafiają do jego okna konfiguracji; kolejność startu modułów jest dowolna
   registerAiTypes();
-  Hooks.on("aiImageGen.ready", (api) => { if (game.user.isGM) registerAiTypes(api); });
-  if (game.settings.get(MODULE_ID, "preload")) preloadScenes();
+  life.on("aiImageGen.ready", (api) => { if (game.user.isGM) registerAiTypes(api); });
+  if (getSetting("preload")) preloadScenes();
   // F4: programy WebGL efektów używanych w presetach/scenach kompilowane w tle (pierwszy reveal bez ~1 s zamrożenia)
   setTimeout(() => {
     try {
@@ -129,7 +130,7 @@ function preloadScenes() {
 }
 
 /* ---- przejścia sceny: zasłona w canvasInit (przed pierwszą klatką), odtwarzanie w canvasReady */
-Hooks.on("canvasInit", () => {
+life.on("canvasInit", () => {
   const scene = canvas.scene;
   const sameScene = scene?.id === lastSceneId;
   lastSceneId = scene?.id ?? null;
@@ -153,16 +154,16 @@ Hooks.on("canvasInit", () => {
   // ten klient nie gra przejścia (np. wyłączył je w ustawieniach) — zgłoś gotowość, żeby bariera GM-a nie czekała na niego 60 s
   else if (syncId) transitionReadyOnly(syncId);
 });
-Hooks.on("canvasReady", () => { runTransition(); runNewspaper(); });
+life.on("canvasReady", () => { runTransition(); runNewspaper(); });
 // v14: canvasTearDown leci, zanim warstwy starej sceny zostaną zburzone, i zna następną scenę — moment na zrzut „gazety”
-Hooks.on("canvasTearDown", (cv, options) => {
+life.on("canvasTearDown", (cv, options) => {
   // puste płótno (scena zdjęta, brak poziomu): v14 pomija wtedy canvasInit — powrót do tej samej sceny to nowe wejście
   if (!options?.nextScene || !options?.nextLevel) lastSceneId = null;
   cancelTransition(); onTearDownNewspaper(options);
 });
 
 /* ---- zmiana flag sceny / aktywacja: rozgrzej nowe obrazy */
-Hooks.on("updateScene", (scene, changes, options, userId) => {
+life.on("updateScene", (scene, changes, options, userId) => {
   if (changes.active === true) {
     noteSceneActivation(scene.id); // każdy klient: ta scena właśnie została aktywowana
     // aktywujący GM jest inicjatorem wspólnego startu przejścia (czeka na gotowość klientów i wysyła czas startu).
@@ -179,7 +180,7 @@ Hooks.on("updateScene", (scene, changes, options, userId) => {
     }
   }
   if ((MODULE_ID in (changes.flags ?? {}) || changes.active === true) && resolveNewspaper(scene)) warmNewspaperFont(); // jednorazowe
-  if (!game.settings.get(MODULE_ID, "preload")) return;
+  if (!getSetting("preload")) return;
   if (!(MODULE_ID in (changes.flags ?? {})) && changes.active !== true) return;
   const r = resolveScene(scene);
   if (r && (scene.active || scene.isView)) preloadImages([r.sketchUrl, r.paintedUrl]);
@@ -190,8 +191,8 @@ Hooks.on("updateScene", (scene, changes, options, userId) => {
 // i wraca do poprzedniej warstwy (przycisk działa jak „akcja”, nie jak nowa warstwa).
 let prevControl = null;
 // v14 nie ma hooka „activateSceneControls” — każda aktywacja kończy się renderem, a hook renderu leci po onChange kontrolki
-Hooks.on("renderSceneControls", (app) => { if (app.control?.name && app.control.name !== MODULE_ID) prevControl = app.control.name; });
-Hooks.on("getSceneControlButtons", (controls) => {
+life.on("renderSceneControls", (app) => { if (app.control?.name && app.control.name !== MODULE_ID) prevControl = app.control.name; });
+life.on("getSceneControlButtons", (controls) => {
   if (!game.user.isGM) return;
   controls[MODULE_ID] = {
     name: MODULE_ID, order: 8.5, title: "SKETCHREVEAL.Manager.Button", icon: "fa-solid fa-paintbrush", visible: true, activeTool: "manager",
@@ -206,7 +207,7 @@ Hooks.on("getSceneControlButtons", (controls) => {
   };
 });
 // zakładka sceny: moduł zwykle już załadowany w tle po `ready` (GM) — wtedy wstawienie jest synchroniczne jak dotąd
-Hooks.on("renderSceneConfig", (...args) => {
+life.on("renderSceneConfig", (...args) => {
   const [, html] = args;
   const root = html instanceof HTMLElement ? html : html?.[0];
   if (!game.user.isGM) {
@@ -220,7 +221,7 @@ Hooks.on("renderSceneConfig", (...args) => {
 
 
 /* ---- przeciągnięcie obrazka presetu z menedżera na pasek makr → makro „pokaż wszystkim” */
-Hooks.on("hotbarDrop", (bar, data, slot) => {
+life.on("hotbarDrop", (bar, data, slot) => {
   if (data?.type !== "SketchRevealPreset") return;
   if (!game.user.isGM) return false; // gracze nie dostają powiadomień modułu
   // zablokowany pasek nie przyjmie przypisania — makro i tak powstaje (katalog makr), a GM dostaje jasny komunikat

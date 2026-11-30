@@ -3,6 +3,7 @@ import { LIGHT_HINT_KINDS } from "../vendor/reveal-core.js";
 import { MODULE_ID, defaultConfig, deepMerge, sanitizeConfig } from "./config.mjs";
 import { sanitizeTicker } from "./fx/ticker.mjs";
 import { applyNewspaperOverride, sanitizeNewspaper } from "./fx/newspaper.mjs";
+import { activeGM, getSetting } from "./sync.mjs";
 
 const SAMPLES = `modules/${MODULE_ID}/samples`;
 
@@ -44,7 +45,7 @@ export function registerStore() {
   CONFIG.queries[PRESET_QUERY] = handlePresetQuery;
 }
 
-const userPresets = () => foundry.utils.deepClone(game.settings.get(MODULE_ID, "presets") ?? {});
+const userPresets = () => foundry.utils.deepClone(getSetting("presets") ?? {});
 
 /** Wszystkie presety: wbudowane + użytkownika (lista). */
 export function listPresets() {
@@ -142,7 +143,7 @@ async function handlePresetQuery(msg, { user } = {}) {
 
 async function sendPresetOp(msg) {
   if (!game.user.isGM) throw new Error("GM only");
-  const writer = game.users.activeGM;
+  const writer = activeGM();
   if (!writer) throw new Error("no active GM");
   return writer.query(PRESET_QUERY, msg, { timeout: PRESET_QUERY_TIMEOUT });
 }
@@ -228,6 +229,6 @@ export function registerPerfSettings() {
 
 /** Ustawienia wydajności tego klienta (domyślnie: pełna jakość, bez limitu). */
 export function clientPerf() {
-  const g = (k) => game.settings.get(MODULE_ID, k);
+  const g = getSetting;
   return sanitizePerf({ preview: g("perfPreview"), fpsLimit: Number(g("perfFpsLimit")), liteTitle: g("perfLiteTitle"), fpsMeter: g("perfFpsMeter"), autoQuality: g("perfAutoQuality") });
 }

@@ -15,6 +15,7 @@ import { clientPerf, getPreset, resolveNewspaper } from "./store.mjs";
 import { uiBounds } from "./ticker-play.mjs";
 
 import { T as L, esc } from "./util.mjs";
+import { canSkipOverlay, getSetting, life } from "./sync.mjs";
 const FONT = "Amiri"; // krój szeryfowy z rdzenia Foundry (/fonts/amiri, deklarowany w CSS rdzenia) — bez pobierania
 const SANS = "Signika"; // bezszeryfowy krój rdzenia Foundry — tytuły współczesnej gazety (pełne polskie znaki)
 const COND = "Modesto Condensed"; // wąski krój rdzenia Foundry (700 = grotesk nagłówków dziennika z lat 30.; bez polskich znaków)
@@ -33,7 +34,7 @@ let last = {};    // diagnostyka ostatniego przebiegu
 export function resolveNewspaperFor(scene, { fresh = true } = {}) {
   const r = resolveNewspaper(scene);
   if (!r) return null;
-  if (!game.settings.get(MODULE_ID, "transitions")) return null;
+  if (!getSetting("transitions")) return null;
   if (r.trigger === "activate" && (!scene.active || !fresh)) return null;
   return r;
 }
@@ -339,7 +340,7 @@ export async function runNewspaper() {
   t.running = true;
   clearTimeout(t.guard);
   const cfg = t.np.data;
-  const canSkip = () => game.user.isGM || !!cfg.playerSkip || !game.users.activeGM;
+  const canSkip = () => canSkipOverlay(cfg);
   t.onKey = (e) => { if (e.key === "Escape" && canSkip() && !t.closed) { e.preventDefault(); e.stopPropagation(); t.close(true); } };
   document.addEventListener("keydown", t.onKey, true);
   if (canSkip()) { t.overlay.style.pointerEvents = "auto"; t.overlay.style.cursor = "pointer"; t.overlay.addEventListener("click", () => t.close(true)); }
@@ -426,7 +427,7 @@ export function warmNewspaperFont() { prewarmNewspaper({ family: FONT, sansFamil
 export const newspaperDebug = () => ({ ...last, active: !!cur, sceneId: cur?.sceneId ?? null, syncId: cur?.syncId ?? null, preview: cur?.preview ?? null });
 
 // „Zamknij u wszystkich” (play.mjs) zamyka też gazetę
-Hooks.on("sketchReveal.closeAll", () => cur?.close(true));
+life.on("sketchReveal.closeAll", () => cur?.close(true));
 
 /* ---------------------------------------------------------------- formularz edytora */
 const group = (label, inner, hint = "", extra = "") =>

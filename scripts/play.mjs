@@ -7,9 +7,9 @@ import { T as L } from "./util.mjs";
 import { MODULE_ID, sanitizeConfig } from "./config.mjs";
 import { RevealPlayer, fetchImageBlob } from "./player.mjs";
 import { clientPerf, getPreset, presetPayload } from "./store.mjs";
+import { busEmit, busListen, busOn, canSkipOverlay, scope } from "./sync.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const SOCKET = `module.${MODULE_ID}`;
 const READY_TIMEOUT_MS = 90000; // zimna wektoryzacja szkicu (faza rysowania) potrafi trwać dziesiątki sekund; potem cache w IndexedDB
 const CLIENT_WAIT_MS = READY_TIMEOUT_MS + 20000; // klient czekający na „go” dłużej niż to zamyka splash sam (GM zniknął)
 // F10: klient, który od wysłania „prepare” nie odezwał się WCALE (ani fazą, ani gotowością), nie blokuje startu dłużej
@@ -67,7 +67,7 @@ export function stageSplash({ sketchUrl, paintedUrl, config, hints = null, hints
   hint.className = "sr-hint";
   // gracze mogą pominąć/zamknąć splash tylko gdy preset na to pozwala (GM zawsze); gdy nie ma aktywnego GM-a
   // (zniknął w trakcie), nikt nie zamknie splasha za nich — wtedy mogą go zamknąć sami
-  const canSkip = () => game.user.isGM || !!cfg.playerSkip || !game.users.activeGM;
+  const canSkip = () => canSkipOverlay(cfg);
   hint.textContent = game.i18n.localize("SKETCHREVEAL.Overlay.Hint");
   const syncSkip = () => { const ok = canSkip(); hint.hidden = !ok; overlay.style.cursor = ok ? "pointer" : "default"; };
   syncSkip();
@@ -152,7 +152,7 @@ function syncClock(id) {
   let n = 0;
   const send = () => {
     if (n++ >= 6 || !tsyncPending.has(id)) return;
-    game.socket.emit(SOCKET, { action: "tsync", id, userId: game.user.id, c0: epoch() });
+    busEmit({ action: "tsync", id, userId: game.user.id, c0: epoch() });
     setTimeout(send, 70);
   };
   send();
@@ -173,7 +173,7 @@ function clientPrepare(id, payload) {
   // fazy przygotowania lecą do GM (diagnostyka: na którym kroku klient stoi)
   const s = stageSplash(payload, (phase, ms) => {
     const msg = { action: "phase", id, userId: game.user.id, phase, ms, visible: document.visibilityState };
-    if (runs.has(id)) Hooks.callAll("sketchReveal.phase", msg); else game.socket.emit(SOCKET, msg); // inicjator = ten, kto ma `run`
+    if (runs.has(id)) Hooks.callAll("sketchReveal.phase", msg); else busEmit(msg); // inicjator = ten, kto ma `run`
   });
   staged.set(id, s);
   // watchdog: GM zniknął w trakcie bariery → „go” nie przyjdzie; nie trzymaj gracza za zasłoną w nieskończoność
@@ -181,7 +181,7 @@ function clientPrepare(id, payload) {
   s.ready.then((ok) => {
     const msg = { action: "ready", id, userId: game.user.id, ok };
     // inicjator (ma `run`) liczy siebie lokalnie; KAŻDY inny klient — także drugi GM — odpowiada przez gniazdo
-    if (runs.has(id)) onReady(msg); else game.socket.emit(SOCKET, msg);
+    if (runs.has(id)) onReady(msg); else busEmit(msg);
   });
 }
 function clientGo(id, startAt) {
@@ -197,7 +197,7 @@ function clientGo(id, startAt) {
     s.start();
     // diagnostyka: kiedy faktycznie wystartowałem, w zegarze GM-a (różnice między klientami = rozbieżność startu)
     const msg = { action: "phase", id, userId: game.user.id, phase: "started", gmAt: epoch() + (info?.offset ?? 0), delay: Math.round(delay), rtt: Math.round(info?.rtt ?? -1) };
-    if (runs.has(id)) Hooks.callAll("sketchReveal.phase", msg); else game.socket.emit(SOCKET, msg);
+    if (runs.has(id)) Hooks.callAll("sketchReveal.phase", msg); else busEmit(msg);
   };
   if (delay > 0) setTimeout(begin, delay); else begin();
 }
@@ -235,10 +235,11 @@ export function createSyncHud(expected, run) {
     }).join("");
     el.innerHTML = `<h4>${L("Sync.Title")} <small>${readyN}/${ids.length} · ${Math.round((performance.now() - t0) / 1000)} s</small></h4><ul>${rows}</ul>`;
   };
-  const hook = Hooks.on("sketchReveal.phase", (m) => { phases.set(m.userId, m.phase); render(); });
+  const hooks = scope();
+  hooks.on("sketchReveal.phase", (m) => { phases.set(m.userId, m.phase); render(); });
   const timer = setInterval(render, 500);
   render();
-  return { update: render, dispose() { clearInterval(timer); Hooks.off("sketchReveal.phase", hook); el.remove(); } };
+  return { update: render, dispose() { clearInterval(timer); hooks.dispose(); el.remove(); } };
 }
 
 /**
@@ -269,7 +270,8 @@ export async function showSplashToAll(presetId) {
     return now - othersDoneAt >= HIDDEN_GRACE_MS ? [] : w.filter((u) => !silent(u));
   };
   const allDone = new Promise((res) => { run.wake = () => { if (!blocking().length) res(true); }; });
-  const heardHook = Hooks.on("sketchReveal.phase", (m) => {
+  const hooks = scope();
+  hooks.on("sketchReveal.phase", (m) => {
     if (m?.id !== id || typeof m.userId !== "string" || !expected.has(m.userId)) return;
     run.heard.set(m.userId, { at: performance.now(), visible: m.visible });
   });
@@ -295,7 +297,7 @@ export async function showSplashToAll(presetId) {
     try { await state("close"); } catch { /* */ } // nie zostawiaj klientów za zasłoną po wyjątku
     throw e;
   } finally {
-    clearInterval(ticker); hud?.dispose(); Hooks.off("sketchReveal.phase", heardHook);
+    clearInterval(ticker); hud?.dispose(); hooks.dispose();
     // wpis sesji żyje jeszcze przez okno startu: raporty „started”/tsync i własny start inicjatora go potrzebują
     setTimeout(() => runs.delete(id), START_LEAD_MS + 3000);
   }
@@ -303,7 +305,7 @@ export async function showSplashToAll(presetId) {
 
 /** GM: poproś wszystkich klientów o wstępne załadowanie obrazów (cache), bez pokazywania czegokolwiek. */
 export function preloadForAll(urls) {
-  game.socket.emit(SOCKET, { action: "preload", urls });
+  busEmit({ action: "preload", urls });
   return preloadImages(urls);
 }
 
@@ -314,18 +316,14 @@ export function broadcastClose() {
 }
 
 export function registerSocket() {
-  game.socket.on(SOCKET, (msg) => {
-    if (!msg || typeof msg !== "object") return;
-    switch (msg.action) {
-      case "ready": if (typeof msg.id === "string" && runs.has(msg.id)) onReady(msg); break;
-      // synchronizacja zegara: inicjator odpowiada swoim czasem
-      case "tsync": if (typeof msg.id === "string" && typeof msg.userId === "string" && runs.has(msg.id)) game.socket.emit(SOCKET, { action: "tsync-r", id: msg.id, to: msg.userId, c0: msg.c0, g: epoch() }); break;
-      case "tsync-r": if (typeof msg.id === "string") onTsyncReply(msg); break;
-      case "preload": preloadImages(msg.urls); break;
-      // gniazdo nie jest uwierzytelnione: faza/userId nie-string wywaliłyby panel GM-a (phaseLabel → startsWith) co 500 ms
-      case "phase": if (typeof msg.id === "string" && typeof msg.userId === "string" && typeof msg.phase === "string" && runs.has(msg.id)) Hooks.callAll("sketchReveal.phase", msg); break;
-    }
-  });
+  busOn("ready", (msg) => { if (typeof msg.id === "string" && runs.has(msg.id)) onReady(msg); });
+  // synchronizacja zegara: inicjator odpowiada swoim czasem
+  busOn("tsync", (msg) => { if (typeof msg.id === "string" && typeof msg.userId === "string" && runs.has(msg.id)) busEmit({ action: "tsync-r", id: msg.id, to: msg.userId, c0: msg.c0, g: epoch() }); });
+  busOn("tsync-r", (msg) => { if (typeof msg.id === "string") onTsyncReply(msg); });
+  busOn("preload", (msg) => { preloadImages(msg.urls); });
+  // gniazdo nie jest uwierzytelnione: faza/userId nie-string wywaliłyby panel GM-a (phaseLabel → startsWith) co 500 ms
+  busOn("phase", (msg) => { if (typeof msg.id === "string" && typeof msg.userId === "string" && typeof msg.phase === "string" && runs.has(msg.id)) Hooks.callAll("sketchReveal.phase", msg); });
+  busListen();
 }
 
 /* ---------------------------------------------------------------- przejście sceny */
@@ -373,7 +371,7 @@ export async function runTransition() {
     if (currentTransition?.overlay === overlay) currentTransition = null;
     if (pending === t) pending = null;
   };
-  const canSkip = () => game.user.isGM || !!cfg.playerSkip || !game.users.activeGM;
+  const canSkip = () => canSkipOverlay(cfg);
   // !isConnected: przejście anulowane zmianą sceny (cancel() zdjął nakładkę, ale ten przebieg jeszcze czeka na „tgo”) —
   // niewidoczne przejście nie może połykać Escape rdzenia
   const onKey = (e) => { if (e.key !== "Escape" || closed || !overlay.isConnected || !canSkip()) return; const t = e.target; if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return; e.preventDefault(); e.stopPropagation(); close(); };
@@ -432,7 +430,7 @@ export function syncIdForScene(sceneId) {
 
 function reportTransitionReady(id) {
   const msg = { action: "ready", id, userId: game.user.id, ok: true };
-  if (runs.has(id)) onReady(msg); else game.socket.emit(SOCKET, msg);
+  if (runs.has(id)) onReady(msg); else busEmit(msg);
 }
 
 /** Klient: zgłoś gotowość, poczekaj na „tgo” i odczekaj do wspólnego czasu startu. */
@@ -457,7 +455,7 @@ async function transitionStart(id, isClosed) {
   if (delay > 0) await sleep(delay);
   // moment faktycznego startu (po odczekaniu) w zegarze GM-a — diagnostyka rozbieżności między klientami
   const msg = { action: "phase", id, userId: game.user.id, phase: "started", gmAt: epoch() + (info?.offset ?? 0), delay: Math.round(delay), rtt: Math.round(info?.rtt ?? -1) };
-  if (runs.has(id)) Hooks.callAll("sketchReveal.phase", msg); else game.socket.emit(SOCKET, msg);
+  if (runs.has(id)) Hooks.callAll("sketchReveal.phase", msg); else busEmit(msg);
 }
 
 /* ---- te same kroki dla przejść spoza RevealPlayer (gazeta: newspaper-play.mjs) */

@@ -17,6 +17,7 @@ import { EFFECTS, GLOW_DETECT_DEFAULTS } from "../vendor/reveal-core.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 import { T } from "./util.mjs";
+import { getSetting, life } from "./sync.mjs";
 /** T dla powiadomień: powiadomienia Foundry wstawiają tekst jako HTML, więc wartości tekstowe (nazwy z importu, błędy) escapujemy. */
 const TE = (k, d) => T(k, Object.fromEntries(Object.entries(d).map(([n, v]) => [n, typeof v === "string" ? foundry.utils.escapeHTML(v) : v])));
 
@@ -212,7 +213,7 @@ export class RevealEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
   async _aiDetect() {
     this._collect(); // bieżący obraz malowany z pola formularza (nie ten sprzed zmiany)
-    const key = game.settings.get(MODULE_ID, "openrouterKey");
+    const key = getSetting("openrouterKey");
     if (!key?.trim()) { ui.notifications.warn(T("AI.NoKey")); openKeys(); return; } // od razu okno klucza (tylko GM)
     if (!this.meta.painted) return ui.notifications.warn(T("AI.NeedPainted"));
     const status = this.element.querySelector('[data-sr="ai-status"]');
@@ -566,6 +567,6 @@ export class RevealManager extends HandlebarsApplicationMixin(ApplicationV2) {
 }
 
 // stan „na antenie” zmienił się (u każdego klienta) → odśwież menedżer (podświetlenie, przycisk nadawania)
-Hooks.on("sketchReveal.tickerState", () => RevealManager.instance?.render());
+life.on("sketchReveal.tickerState", () => RevealManager.instance?.render());
 
 export { BUILTIN_PRESETS };
