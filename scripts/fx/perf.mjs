@@ -17,17 +17,6 @@ export function sanitizePerf(raw) {
   return o;
 }
 
-export const PERF_FIELDS = [
-  { key: "preview", label: "Rozdzielczość podglądu", type: "select", options: PREVIEW_RES,
-    hint: "Płótna efektu, szkicu i rozbłysku w rozmiarze ekranu zamiast obrazu (mniej pikseli do liczenia). Stratne." },
-  { key: "liteTitle", label: "Lekkie animacje napisu", type: "check", hint: "Litery bez rozmycia per litera (tańsze dla kompozytora)." },
-  { key: "fpsLimit", label: "Limit klatek", type: "select", numeric: true, options: [[0, "bez limitu"], [60, "60 fps"], [30, "30 fps"], [24, "24 fps"]],
-    hint: "Pętla renderu najwyżej tyle klatek/s; długość animacji bez zmian." },
-  { key: "fpsMeter", label: "Licznik FPS", type: "check", hint: "W rogu podglądu: klatki/s, odstępy, czas JS klatki." },
-  { key: "autoQuality", label: "Auto-jakość", type: "check",
-    hint: "Gdy FPS trwale < 85% celu: lekki napis → podgląd 1,5× → 1×; wraca po 8 s zapasu. Tylko podgląd, nie eksport." },
-];
-
 /* ---------------------------------------------------------------- limit klatek (frameLimit.ts) */
 /** Bramka: `(now) => true` = ten tyk renderuje. `limit` ≤ 0 → null (bez bramki). */
 export function createFrameGate(limit) {
@@ -123,7 +112,6 @@ export function previewSide(res, el, camera = 1) {
 }
 
 /* ---------------------------------------------------------------- auto-jakość (autoQuality.ts) */
-export const AUTO_STEP_LABEL = BADGE_STRINGS.steps;
 export const AUTO = { sampleMs: 500, downAfter: 6, upAfter: 16, low: 0.85, high: 0.95, graceMs: 2500, oscMs: 10000, backoff0: 30000, backoffMax: 300000, minFrames: 2, slowMs: 15000 };
 
 export function autoLadder(perf) {

@@ -15,8 +15,7 @@ import { applyNewspaperOverride } from "./fx/newspaper.mjs";
 
 const TAB = "sketchreveal";
 const F = `flags.${MODULE_ID}`;
-const T = (k, d) => (d ? game.i18n.format(`SKETCHREVEAL.${k}`, d) : game.i18n.localize(`SKETCHREVEAL.${k}`));
-const esc = (s) => foundry.utils.escapeHTML(String(s ?? ""));
+import { T, esc } from "./util.mjs";
 const aiKey = (scene) => `scene:${scene.id}`;
 const isVideo = (src) => /\.(webm|mp4|m4v|ogv|ogg)$/i.test(String(src).split(/[?#]/)[0]);
 const overrideCountOf = (f) => Object.keys(foundry.utils.flattenObject(f.override ?? {})).length;

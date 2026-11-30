@@ -1,3 +1,4 @@
+import { T } from "./util.mjs";
 import { MODULE_ID, sanitizeConfig } from "./config.mjs";
 import {
   armTransition, cancelTransition, noteSceneActivation, preloadImages, registerSocket, registerSplashState, runTransition,
@@ -86,9 +87,11 @@ Hooks.once("ready", () => {
     openKeys, // okno klucza OpenRouter (tylko GM)
     // pasek wiadomości: „pokaż wszystkim” działa jak przełącznik (na antenie ↔ zdjęty)
     showToAll: (presetId) => (getPreset(presetId)?.kind === "ticker" ? toggleTicker(presetId) : apps().then((m) => m.showPresetToAll(presetId))),
-    ticker: { start: startTicker, stop: stopTicker, toggle: toggleTicker, onAir: onAirPresetId, preview: previewTicker, debug: tickerDebug },
+    ticker: { start: startTicker, stop: stopTicker, toggle: toggleTicker, onAir: onAirPresetId, preview: previewTicker },
     // gazeta: podgląd na bieżącym widoku (preset id albo obiekt konfiguracji; bez argumentu — domyślna), diagnostyka
-    newspaper: { preview: previewNewspaper, debug: newspaperDebug },
+    newspaper: { preview: previewNewspaper },
+    // diagnostyka z konsoli: stan paska wiadomości i ostatniej gazety
+    dev: { ticker: tickerDebug, newspaper: newspaperDebug },
   };
   // rozgrzewka gazety (fonty + pierwsze malowanie strony) tylko tam, gdzie gazeta może zagrać: GM (podgląd, edytor) albo
   // świat ma scenę z gazetą; scena, która dostanie gazetę później, rozgrzewa ją w updateScene
@@ -219,7 +222,6 @@ Hooks.on("renderSceneConfig", (...args) => {
 /* ---- przeciągnięcie obrazka presetu z menedżera na pasek makr → makro „pokaż wszystkim” */
 Hooks.on("hotbarDrop", (bar, data, slot) => {
   if (data?.type !== "SketchRevealPreset") return;
-  const T = (k, d) => (d ? game.i18n.format(`SKETCHREVEAL.${k}`, d) : game.i18n.localize(`SKETCHREVEAL.${k}`));
   if (!game.user.isGM) return false; // gracze nie dostają powiadomień modułu
   // zablokowany pasek nie przyjmie przypisania — makro i tak powstaje (katalog makr), a GM dostaje jasny komunikat
   const locked = bar.locked;

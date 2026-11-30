@@ -7,8 +7,7 @@ import { GLOW_FIELDS } from "./fx/glow.mjs";
 import { RESIDUE_FIELD } from "./fx/residue.mjs";
 import { TITLE_FIELDS } from "./fx/title.mjs";
 
-const L = (k) => game.i18n.localize(`SKETCHREVEAL.${k}`);
-const esc = (s) => foundry.utils.escapeHTML(String(s ?? ""));
+import { T as L, esc } from "./util.mjs";
 const get = (o, path) => path.split(".").reduce((a, k) => (a == null ? a : a[k]), o);
 
 function group(label, inner, hint = "", extra = "") {

@@ -5,7 +5,7 @@ import { MODULE_ID } from "./config.mjs";
 import { NewsBar, avoidBottomUi, bottomObstacles, estimatePassMs, prefersReducedMotion, sanitizeTicker } from "./fx/ticker.mjs";
 import { getPreset, isTicker } from "./store.mjs";
 
-const T = (k, d) => (d ? game.i18n.format(`SKETCHREVEAL.${k}`, d) : game.i18n.localize(`SKETCHREVEAL.${k}`));
+import { T } from "./util.mjs";
 const STATE = "tickerState";
 const LAYOUT_MS = 700;
 

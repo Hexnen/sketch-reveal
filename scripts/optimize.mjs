@@ -6,7 +6,7 @@
 import { MODULE_ID } from "./config.mjs";
 
 const MAX_EDGE = 4096; // = górna granica boku tekstury w odtwarzaczu (revealMaxSide: min(4096, MAX_TEXTURE_SIZE))
-const T = (k, d) => (d ? game.i18n.format(`SKETCHREVEAL.${k}`, d) : game.i18n.localize(`SKETCHREVEAL.${k}`));
+import { T } from "./util.mjs";
 
 /** API optymalizatora albo null (moduł nieobecny / nieaktywny — api powstaje dopiero w jego `init`). */
 export function optimizerApi() {

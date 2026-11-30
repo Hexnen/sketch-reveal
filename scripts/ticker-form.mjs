@@ -10,8 +10,7 @@
    można też zmienić przeciągając uchwyt z lewej. */
 import { TICKER_LIMITS, TICKER_LOOKS, sanitizeTicker, tickerItemId } from "./fx/ticker.mjs";
 
-const L = (k, d) => (d ? game.i18n.format(`SKETCHREVEAL.${k}`, d) : game.i18n.localize(`SKETCHREVEAL.${k}`));
-const esc = (s) => foundry.utils.escapeHTML(String(s ?? ""));
+import { T as L, esc } from "./util.mjs";
 
 const group = (label, inner, hint = "", extra = "") =>
   `<div class="form-group"${extra}><label>${esc(label)}</label><div class="form-fields">${inner}</div>${hint ? `<p class="hint">${esc(hint)}</p>` : ""}</div>`;

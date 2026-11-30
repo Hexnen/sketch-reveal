@@ -5,7 +5,6 @@
 import { sanitizeHints } from "../../vendor/reveal-core.js";
 
 export const REVEAL_LIGHTS_MODEL = "google/gemini-2.5-flash-lite";
-export const REVEAL_LIGHTS_PROMPT_VERSION = 2;
 const TIMEOUT_MS = 60_000, MAX_SIDE = 1024;
 const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
 

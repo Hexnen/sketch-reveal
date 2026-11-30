@@ -13,8 +13,7 @@ const MAX_EDGE = 4096;
 const QUALITY = { painted: 0.88, sketch: 0.95 };
 const IMAGE_EXT = /\.(png|jpe?g|webp|avif|gif|bmp)(\?.*)?$/i;
 
-const T = (k, d) => (d ? game.i18n.format(`SKETCHREVEAL.${k}`, d) : game.i18n.localize(`SKETCHREVEAL.${k}`));
-const esc = (s) => foundry.utils.escapeHTML(String(s ?? ""));
+import { T, esc } from "./util.mjs";
 
 /** Surowe API ai-image-gen (moduł aktywny, GM, wersja API ≥ 1 i wszystkie funkcje, których używamy) albo null. */
 function rawApi() {

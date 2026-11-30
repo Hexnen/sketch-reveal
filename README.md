@@ -89,7 +89,7 @@ Zdjęcia robi każdy klient sam, z tego, co sam widzi:
 - kadr grupy: margines ≥ 0,6 pola, szerokość ≥ 4,5 pola i ≥ połowa rozdzielczości zdjęcia (tekstura mapy powiększona
   najwyżej ~2×), proporcje ekranu, grupa w części ekranu wolnej od UI, zawsze w całości wewnątrz mapy (bez tła sceny);
 - bez widocznych tokenów fotograf bierze 2 najbardziej szczegółowe fragmenty zdjęcia sceny (energia krawędzi);
-- zdjęcia mają ≤ 1280 px szerokości; czas każdego renderu: `newspaper.debug().shots[].ms` w API modułu.
+- zdjęcia mają ≤ 1280 px szerokości; czas każdego renderu: `dev.newspaper().shots[].ms` w API modułu.
 
 Na stronie: klasyczna — zdjęcie w bocznej szpalcie („Another view of the scene.”) i zdjęcie dolnego artykułu (dwuszpaltowe,
 gdy jest miejsce, inaczej jednoszpaltowe); współczesna — zapowiedzi stron w winiecie i karty „More top stories”. Zdjęcie

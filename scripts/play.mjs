@@ -3,6 +3,7 @@
    odpowiedzi klientów (ready/phase) i diagnostyka (ping/pong) przez gniazdo `module.sketch-reveal`.
    Dwa kroki: "prepare" (każdy klient ładuje obrazy i buduje efekt za zasłoną) → "ready" → GM czeka na wszystkich
    aktywnych (albo na limit czasu) → "go" (wszyscy startują razem). */
+import { T as L } from "./util.mjs";
 import { MODULE_ID, sanitizeConfig } from "./config.mjs";
 import { RevealPlayer, fetchImageBlob } from "./player.mjs";
 import { clientPerf, getPreset, presetPayload } from "./store.mjs";
@@ -210,7 +211,6 @@ function onReady({ id, userId, ok }) {
 
 /** Panel GM „na kogo czekamy”: lista klientów ze statusem (gotowy / aktualna faza / brak odpowiedzi) i czasem. */
 export function createSyncHud(expected, run) {
-  const L = (k, d) => (d ? game.i18n.format(`SKETCHREVEAL.${k}`, d) : game.i18n.localize(`SKETCHREVEAL.${k}`));
   const el = document.createElement("div");
   el.className = "sr-sync-hud";
   document.body.append(el);
@@ -322,9 +322,6 @@ export function registerSocket() {
       case "tsync": if (typeof msg.id === "string" && typeof msg.userId === "string" && runs.has(msg.id)) game.socket.emit(SOCKET, { action: "tsync-r", id: msg.id, to: msg.userId, c0: msg.c0, g: epoch() }); break;
       case "tsync-r": if (typeof msg.id === "string") onTsyncReply(msg); break;
       case "preload": preloadImages(msg.urls); break;
-      // diagnostyka: każdy klient z modułem odpowiada (GM widzi, kto odbiera gniazdo)
-      case "ping": game.socket.emit(SOCKET, { action: "pong", userId: game.user.id, visible: document.visibilityState }); break;
-      case "pong": Hooks.callAll("sketchReveal.pong", msg); break;
       // gniazdo nie jest uwierzytelnione: faza/userId nie-string wywaliłyby panel GM-a (phaseLabel → startsWith) co 500 ms
       case "phase": if (typeof msg.id === "string" && typeof msg.userId === "string" && typeof msg.phase === "string" && runs.has(msg.id)) Hooks.callAll("sketchReveal.phase", msg); break;
     }
@@ -506,12 +503,4 @@ export async function runTransitionBarrier(sceneId, syncId) {
     run.cancel = null;
     setTimeout(() => { if (runs.get(syncId) === run) runs.delete(syncId); }, run.cancelled ? 0 : START_LEAD_MS + 3000);
   }
-}
-
-/** GM: sprawdź, którzy klienci mają moduł i odbierają gniazdo. Zwraca [{userId, name, visible}] po `waitMs`. */
-export function pingClients(waitMs = 3000) {
-  const got = [];
-  const id = Hooks.on("sketchReveal.pong", (m) => got.push({ userId: m.userId, name: game.users.get(m.userId)?.name, visible: m.visible }));
-  game.socket.emit(SOCKET, { action: "ping" });
-  return new Promise((res) => setTimeout(() => { Hooks.off("sketchReveal.pong", id); res(got); }, waitMs));
 }

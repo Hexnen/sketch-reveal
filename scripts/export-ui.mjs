@@ -4,8 +4,7 @@ import { MODULE_ID, sanitizeConfig } from "./config.mjs";
 import * as X from "./fx/export.mjs";
 import { RevealPlayer } from "./player.mjs";
 
-const T = (k, d) => (d ? game.i18n.format(`SKETCHREVEAL.${k}`, d) : game.i18n.localize(`SKETCHREVEAL.${k}`));
-const esc = (s) => foundry.utils.escapeHTML(String(s ?? ""));
+import { T, esc } from "./util.mjs";
 const KEY = "export-options";
 let exporting = false; // jeden eksport naraz: eksport owija prototypy WebGL (współbieżne owijki zostawiałyby spowolnienie do przeładowania)
 

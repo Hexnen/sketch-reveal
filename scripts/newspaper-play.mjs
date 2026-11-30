@@ -14,8 +14,7 @@ import { awaitTransitionGo, prepareTransitionSync, sawSceneActivation, transitio
 import { clientPerf, getPreset, resolveNewspaper } from "./store.mjs";
 import { uiBounds } from "./ticker-play.mjs";
 
-const L = (k, d) => (d ? game.i18n.format(`SKETCHREVEAL.${k}`, d) : game.i18n.localize(`SKETCHREVEAL.${k}`));
-const esc = (s) => foundry.utils.escapeHTML(String(s ?? ""));
+import { T as L, esc } from "./util.mjs";
 const FONT = "Amiri"; // krój szeryfowy z rdzenia Foundry (/fonts/amiri, deklarowany w CSS rdzenia) — bez pobierania
 const SANS = "Signika"; // bezszeryfowy krój rdzenia Foundry — tytuły współczesnej gazety (pełne polskie znaki)
 const COND = "Modesto Condensed"; // wąski krój rdzenia Foundry (700 = grotesk nagłówków dziennika z lat 30.; bez polskich znaków)

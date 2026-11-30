@@ -16,7 +16,7 @@ import { bindNewspaperForm, newspaperFormHtml, previewNewspaper } from "./newspa
 import { EFFECTS, GLOW_DETECT_DEFAULTS } from "../vendor/reveal-core.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
-const T = (k, d) => (d ? game.i18n.format(`SKETCHREVEAL.${k}`, d) : game.i18n.localize(`SKETCHREVEAL.${k}`));
+import { T } from "./util.mjs";
 /** T dla powiadomień: powiadomienia Foundry wstawiają tekst jako HTML, więc wartości tekstowe (nazwy z importu, błędy) escapujemy. */
 const TE = (k, d) => T(k, Object.fromEntries(Object.entries(d).map(([n, v]) => [n, typeof v === "string" ? foundry.utils.escapeHTML(v) : v])));
 

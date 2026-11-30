@@ -921,5 +921,3 @@ export class NewsBar {
     this.el?.remove();
   }
 }
-
-export function createNewsBar(opts) { return new NewsBar(opts).start(); }
