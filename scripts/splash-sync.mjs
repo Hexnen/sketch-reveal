@@ -7,6 +7,9 @@ import { createSyncHud } from "./sync-hud.mjs";
 import { closeCurrent, preloadImages, stageSplash } from "./play.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// moinens-obs-director: the recording "Kamera" client is a spectator, not a seat at the table. The barriers do not wait for it (it still plays
+// the reveal from the shared state when it is ready, like a late client). With that module off nothing changes.
+const isRecordingCamera = (u) => { const m = game.modules.get("moinens-obs-director"); try { return !!(m?.active && m.api?.isCamera?.(u, "barrier")); } catch { return false; } };
 const READY_TIMEOUT_MS = 90000; // zimna wektoryzacja szkicu (faza rysowania) potrafi trwać dziesiątki sekund; potem cache w IndexedDB
 const CLIENT_WAIT_MS = READY_TIMEOUT_MS + 20000; // klient czekający na „go” dłużej niż to zamyka splash sam (GM zniknął)
 // F10: klient, który od wysłania „prepare” nie odezwał się WCALE (ani fazą, ani gotowością), nie blokuje startu dłużej
@@ -118,7 +121,7 @@ export async function showSplashToAll(presetId) {
   if (!game.user.isGM) return;
   if (!getPreset(presetId)) return ui.notifications.warn(game.i18n.localize("SKETCHREVEAL.Macro.Missing"));
   const id = foundry.utils.randomID();
-  const expected = new Set(game.users.filter((u) => u.active).map((u) => u.id));
+  const expected = new Set(game.users.filter((u) => u.active && !isRecordingCamera(u)).map((u) => u.id));
   const run = { ready: new Set(), failed: new Set(), expected, wake: () => {}, heard: new Map() };
   runs.set(id, run);
   // klient, który wypadł (zamknął kartę) w trakcie, przestaje być oczekiwany
@@ -269,7 +272,7 @@ export function transitionReadyOnly(id) { reportTransitionReady(id); }
  * Klient, który nie ogląda tej sceny (inny widok) przestaje być oczekiwany po 5 s; limit całości 60 s.
  */
 export async function runTransitionBarrier(sceneId, syncId) {
-  const expected = new Set(game.users.filter((u) => u.active).map((u) => u.id));
+  const expected = new Set(game.users.filter((u) => u.active && !isRecordingCamera(u)).map((u) => u.id));
   const run = { ready: new Set(), failed: new Set(), expected, wake: () => {}, cancelled: false };
   // syncId jest stały dla sceny: ponowna aktywacja tej samej sceny, zanim poprzednia bariera skończyła, zastępuje ją
   // (stara nie może wysłać „tgo” nowej sesji ani usunąć jej wpisu)
