@@ -1,5 +1,5 @@
 /* Aplikacje (ApplicationV2): menedżer presetów (splashe i przejścia) oraz edytor presetu / nadpisań sceny. */
-import { MODULE_ID, defaultConfig, deepMerge, sanitizeConfig } from "./config.mjs";
+import { MODULE_ID, defaultConfig, deepMerge, samplePath, sanitizeConfig } from "./config.mjs";
 import { exportRevealWebm } from "./export-ui.mjs";
 import { optimizeRevealImages, optimizerApi } from "./optimize.mjs";
 import { aiApi, aiBusy, aiGeneratePainted, aiGenerateSketch, aiGuard } from "./ai-image.mjs";
@@ -41,7 +41,7 @@ export function showPresetToAll(presetId) {
 async function makeSquareIcon(presetId, paintedUrl, size = 256) {
   try {
     const img = new Image();
-    img.crossOrigin = "anonymous"; img.src = paintedUrl;
+    img.crossOrigin = "anonymous"; img.src = samplePath(paintedUrl);
     await img.decode();
     const c = document.createElement("canvas");
     c.width = c.height = size;
@@ -160,7 +160,7 @@ export class RevealEditor extends HandlebarsApplicationMixin(ApplicationV2) {
       const f = sceneFlags(scene), preset = getPreset(f.presetId);
       this.base = preset ? sanitizeConfig(preset.config) : defaultConfig();
       this.cfg = sanitizeConfig(deepMerge(this.base, f.override ?? {}));
-      this.meta = { name: scene.name, kind: "transition", sketch: f.sketch || preset?.sketch || "", painted: f.painted || preset?.painted || sceneBackground(scene) };
+      this.meta = { name: scene.name, kind: "transition", sketch: samplePath(f.sketch) || preset?.sketch || "", painted: samplePath(f.painted) || preset?.painted || sceneBackground(scene) };
     } else {
       const p = preset ?? { name: "", kind: "splash", sketch: "", painted: "", config: defaultConfig() };
       this.presetId = p.id ?? null;

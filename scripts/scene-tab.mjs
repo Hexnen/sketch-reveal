@@ -4,7 +4,7 @@
    Podgląd na żywo — tylko u tego MG, nic się nie zapisuje i nic nie idzie do innych klientów: linia „Teraz” (co zagra, kiedy,
    czy są niezapisane zmiany) i miniatury obrazów, które naprawdę zagrają, podążają za każdą zmianą pól; „Podgląd” i „Eksport
    WebM” grają bieżące (także niezapisane) wartości zakładki. Zamknięcie bez zapisu niczego nie zostawia. */
-import { MODULE_ID } from "./config.mjs";
+import { MODULE_ID, samplePath } from "./config.mjs";
 import { RevealEditor } from "./apps.mjs";
 import { exportRevealWebm } from "./export-ui.mjs";
 import { playSplash } from "./play.mjs";
@@ -210,7 +210,7 @@ function setThumb(fig, [src, from], onState = null) {
   const bad = () => { if (fig.dataset.src !== src) return; fig.dataset.state = "broken"; label.textContent = T("Scene.Src.broken"); onState?.(); };
   media.addEventListener(media.tagName === "VIDEO" ? "loadeddata" : "load", ok, { once: true });
   media.addEventListener("error", bad, { once: true });
-  media.src = src;
+  media.src = samplePath(src); // stara ścieżka PNG wbudowanego przykładu → WebP
   box.append(media);
 }
 

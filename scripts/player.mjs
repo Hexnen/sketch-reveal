@@ -3,7 +3,7 @@
    Oś czasu: [faza szkicu 0..sec] → kolor startuje w colorAt% szkicu i trwa `duration` efektu → rozbłysk od from% koloru.
    Warstwy w wrapperze kamery (stacking context): efekt, ślad szkicu, rozbłysk, nakładka szkicu; napis poza kamerą. */
 import * as Core from "../vendor/reveal-core.js";
-import { effectParamsOf } from "./config.mjs";
+import { effectParamsOf, samplePath } from "./config.mjs";
 import { cameraActive, cameraMax, createCamera, oversampleStyle, swayActive } from "./fx/camera.mjs";
 import { GLOW_DEFAULT_OPTS, createCoverageProvider, createGlowLayer, glowAt, sanitizeGlow } from "./fx/glow.mjs";
 import {
@@ -69,7 +69,7 @@ function pruneBlobs() {
 }
 /** Plik obrazu jako Blob (z pamięci, gdy świeży). Te same zasady co <img crossOrigin="anonymous">: CORS, ciasteczka tylko same-origin. */
 export function fetchImageBlob(url) {
-  const key = absUrl(url);
+  const key = absUrl(samplePath(url)); // stara ścieżka PNG wbudowanego przykładu → WebP
   const cacheable = /^https?:/i.test(key);
   if (cacheable) {
     pruneBlobs();
@@ -114,6 +114,7 @@ function picOf(img, up) {
 }
 
 async function loadPic(url, owned) {
+  url = samplePath(url); // stara ścieżka PNG wbudowanego przykładu → WebP (rozgrzewka trzyma ten sam klucz)
   let blob = null;
   try { blob = await fetchImageBlob(url); } catch { /* np. CORS — dawna droga zgłosi ten sam błąd */ }
   if (!blob) return picOf(await loadImage(url), null);

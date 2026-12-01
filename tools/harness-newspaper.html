@@ -126,7 +126,7 @@ function safe() {
    (jak scena „Core Rules”: duży niebieski padding), lekko poza środkiem, żeby kadr musiał się przesunąć, nie tylko powiększyć. */
 const PAD_BG = "#2f5f9e", NEW_BG = "#3d6b2f";
 const images = {};
-const loadImg = async (name) => (images[name] ??= await img(`../samples/${name}/painted.png`));
+const loadImg = async (name) => (images[name] ??= await img(`../samples/${name}/painted.webp`));
 function sceneRect(i, padded, fx = 0.46, fy = 0.54) {
   const W = innerWidth, H = innerHeight;
   if (!padded) { const k = Math.max(W / i.naturalWidth, H / i.naturalHeight); return { x: (W - i.naturalWidth * k) / 2, y: (H - i.naturalHeight * k) / 2, w: i.naturalWidth * k, h: i.naturalHeight * k }; }

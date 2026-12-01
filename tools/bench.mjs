@@ -14,8 +14,8 @@ import { EFFECTS, getEffect } from "../vendor/reveal-core.js";
 
 const SCENES = ["ulica", "miasto", "baza"].map((id) => ({
   id,
-  sketchUrl: `../samples/${id}/sketch.png`,
-  paintedUrl: `../samples/${id}/painted.png`,
+  sketchUrl: `../samples/${id}/sketch.webp`,
+  paintedUrl: `../samples/${id}/painted.webp`,
 }));
 
 const q = new URLSearchParams(location.search);

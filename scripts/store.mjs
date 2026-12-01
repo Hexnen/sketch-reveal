@@ -1,6 +1,6 @@
 /* Magazyn: presety (ustawienie świata + wbudowane przykłady) i konfiguracja per scena (flagi sceny). */
 import { LIGHT_HINT_KINDS } from "../vendor/reveal-core.js";
-import { MODULE_ID, defaultConfig, deepMerge, sanitizeConfig } from "./config.mjs";
+import { MODULE_ID, defaultConfig, deepMerge, samplePath, sanitizeConfig } from "./config.mjs";
 import { sanitizeTicker } from "./fx/ticker.mjs";
 import { applyNewspaperOverride, sanitizeNewspaper } from "./fx/newspaper.mjs";
 import { activeGM, getSetting } from "./sync.mjs";
@@ -10,13 +10,13 @@ const SAMPLES = `modules/${MODULE_ID}/samples`;
 /** Wbudowane przykłady (para testowa z repo roleplay) — tylko do odczytu, można je zduplikować. */
 export const BUILTIN_PRESETS = [
   { id: "builtin-ulica", name: "Ulica nocą (neony)", kind: "splash", builtin: true,
-    sketch: `${SAMPLES}/ulica/sketch.png`, painted: `${SAMPLES}/ulica/painted.png`,
+    sketch: `${SAMPLES}/ulica/sketch.webp`, painted: `${SAMPLES}/ulica/painted.webp`,
     config: { effectId: "spread", title: { enabled: true, text: "Neonowa ulica", place: "bottom" } } },
   { id: "builtin-miasto", name: "Miasto za dnia", kind: "transition", builtin: true,
-    sketch: `${SAMPLES}/miasto/sketch.png`, painted: `${SAMPLES}/miasto/painted.png`,
+    sketch: `${SAMPLES}/miasto/sketch.webp`, painted: `${SAMPLES}/miasto/painted.webp`,
     config: { effectId: "speedpaint" } },
   { id: "builtin-baza", name: "Podziemna baza (ekrany)", kind: "transition", builtin: true,
-    sketch: `${SAMPLES}/baza/sketch.png`, painted: `${SAMPLES}/baza/painted.png`,
+    sketch: `${SAMPLES}/baza/sketch.webp`, painted: `${SAMPLES}/baza/painted.webp`,
     config: { effectId: "watercolor", intro: { enabled: true, seconds: 6, colorAt: 80 } } },
   { id: "builtin-news", name: "Serwis informacyjny (przykład)", kind: "ticker", builtin: true, sketch: "", painted: "",
     ticker: sanitizeTicker({ channel: "Kanał 7", headline: "Smok nad Kamiennym Mostem", accent: "#c8102e", live: true, mode: "loop", style: "flip", items: [
@@ -41,11 +41,22 @@ export function registerStore() {
   // onChange (u wszystkich klientów): pasek na antenie i otwarte okna odświeżają się po zapisie presetu
   game.settings.register(MODULE_ID, "presets", { scope: "world", config: false, type: Object, default: {},
     onChange: () => Hooks.callAll("sketchReveal.presets") });
+  // SR-13: wersja ścieżek wbudowanych przykładów w danych świata (0 = mogą być stare *.png, 1 = przepisane na *.webp)
+  game.settings.register(MODULE_ID, "samplesVersion", { scope: "world", config: false, type: Number, default: 0 });
   // jeden pisarz presetów: operacje (zapis/usunięcie jednego klucza) idą do aktywnego GM-a (S6 worldStore)
   CONFIG.queries[PRESET_QUERY] = handlePresetQuery;
 }
 
-const userPresets = () => foundry.utils.deepClone(getSetting("presets") ?? {});
+/** Presety użytkownika (kopia). Stare ścieżki PNG wbudowanych przykładów (duplikaty sprzed 0.2.11) → WebP przy odczycie. */
+const userPresets = () => {
+  const all = foundry.utils.deepClone(getSetting("presets") ?? {});
+  for (const p of Object.values(all)) {
+    if (!p || typeof p !== "object") continue;
+    if (typeof p.sketch === "string") p.sketch = samplePath(p.sketch);
+    if (typeof p.painted === "string") p.painted = samplePath(p.painted);
+  }
+  return all;
+};
 
 /** Wszystkie presety: wbudowane + użytkownika (lista). */
 export function listPresets() {
@@ -97,7 +108,7 @@ function buildPresetRecord(p, id) {
     ? { id, name, kind, sketch: "", painted: "", ticker: sanitizeTicker(p.ticker) }
     : kind === "newspaper"
     ? { id, name, kind, sketch: "", painted: "", newspaper: sanitizeNewspaper(p.newspaper) }
-    : { id, name, kind, sketch: str(p.sketch), painted: str(p.painted), config: sanitizeConfig(p.config),
+    : { id, name, kind, sketch: samplePath(str(p.sketch)), painted: samplePath(str(p.painted)), config: sanitizeConfig(p.config),
       // podpowiedzi świateł z AI (wykrywa GM w edytorze, gracze tylko je czytają)
       hints: validHints(p.hints), hintsStrict: !!p.hintsStrict };
 }
@@ -163,12 +174,60 @@ export async function deletePreset(id) {
   await sendPresetOp({ op: "delete", id });
 }
 
+/*
+ * SR-13: jednorazowa migracja świata (aktywny GM, raz na świat). Odczyt i odtwarzanie i tak mapują stare ścieżki
+ * (samplePath), ale dokumenty rysowane przez sam Foundry — ikona makra „pokaż wszystkim” (awaryjnie = obraz presetu),
+ * tło/pierwszy plan poziomu sceny, kafelki — wskazywałyby nieistniejący *.png. Przepisuje tylko 6 ścieżek przykładów;
+ * każdy zapis tylko przy zmianie, więc powtórka (druga karta GM-a, błąd w połowie) jest bezpieczna.
+ */
+export async function migrateSamplePaths() {
+  if (!game.user.isGM || activeGM()?.id !== game.user.id || (getSetting("samplesVersion") ?? 0) >= 1) return;
+  let n = 0, failed = 0;
+  const tryDo = async (what, fn) => { try { await fn(); } catch (e) { failed++; console.warn(`${MODULE_ID} | migracja ścieżek przykładów: ${what}`, e); } };
+  // presety: ta sama kolejka pisarza co zapisy presetów (świeży odczyt tuż przed zapisem)
+  await tryDo("presets", () => {
+    const run = presetQueue.then(async () => {
+      const all = foundry.utils.deepClone(getSetting("presets") ?? {});
+      let k = 0;
+      for (const p of Object.values(all)) for (const f of ["sketch", "painted"]) {
+        if (p && typeof p[f] === "string" && samplePath(p[f]) !== p[f]) { p[f] = samplePath(p[f]); k++; }
+      }
+      if (k) await game.settings.set(MODULE_ID, "presets", all);
+      n += k;
+    });
+    presetQueue = run.catch(() => {});
+    return run;
+  });
+  for (const m of game.macros) {
+    if (typeof m.img === "string" && samplePath(m.img) !== m.img) await tryDo(m.uuid, async () => { await m.update({ img: samplePath(m.img) }); n++; });
+  }
+  const src = (o, key) => { const v = foundry.utils.getProperty(o, key); return typeof v === "string" && samplePath(v) !== v ? samplePath(v) : null; };
+  for (const scene of game.scenes) {
+    const f = scene.flags?.[MODULE_ID] ?? {}, up = {};
+    for (const k of ["sketch", "painted"]) if (typeof f[k] === "string" && samplePath(f[k]) !== f[k]) up[`flags.${MODULE_ID}.${k}`] = samplePath(f[k]);
+    if (Object.keys(up).length) await tryDo(scene.uuid, async () => { await scene.update(up); n += Object.keys(up).length; });
+    const levels = [];
+    for (const l of scene.levels ?? []) {
+      const u = { _id: l.id };
+      for (const k of ["background.src", "foreground.src", "fog.src"]) { const v = src(l, k); if (v) u[k] = v; }
+      if (Object.keys(u).length > 1) levels.push(u);
+    }
+    if (levels.length) await tryDo(`${scene.uuid} levels`, async () => { await scene.updateEmbeddedDocuments("Level", levels); n += levels.length; });
+    const tiles = [];
+    for (const t of scene.tiles ?? []) { const v = src(t, "texture.src"); if (v) tiles.push({ _id: t.id, "texture.src": v }); }
+    if (tiles.length) await tryDo(`${scene.uuid} tiles`, async () => { await scene.updateEmbeddedDocuments("Tile", tiles); n += tiles.length; });
+  }
+  if (failed) return void console.warn(`${MODULE_ID} | migracja ścieżek przykładów: ${failed} błędów, powtórka przy następnym starcie`);
+  await game.settings.set(MODULE_ID, "samplesVersion", 1);
+  if (n) console.log(`${MODULE_ID} | migracja ścieżek przykładów: ${n} zmian (*.png → *.webp)`);
+}
+
 /* ---------------------------------------------------------------- scena */
 export const sceneFlags = (scene) => scene?.flags?.[MODULE_ID] ?? {};
 
 /** Obraz tła sceny (malowany) — v14: poziom początkowy (ten, który widzą gracze po aktywacji), potem pierwszy; stare dane: scene.background. */
 export function sceneBackground(scene) {
-  return scene?.initialLevel?.background?.src || scene?.firstLevel?.background?.src || scene?.background?.src || "";
+  return samplePath(scene?.initialLevel?.background?.src || scene?.firstLevel?.background?.src || scene?.background?.src || "");
 }
 
 /**
@@ -189,8 +248,9 @@ export function resolveSceneWith(scene, f) {
   if (!f?.presetId) return null;
   const preset = getPreset(f.presetId);
   if (!preset || isTicker(preset) || isNewspaper(preset)) return null;
-  const sketchUrl = f.sketch || preset.sketch;
-  const paintedUrl = f.painted || preset.painted || sceneBackground(scene);
+  // flaga sceny może trzymać starą ścieżkę PNG wbudowanego przykładu (samplePath → WebP)
+  const sketchUrl = samplePath(f.sketch) || preset.sketch;
+  const paintedUrl = samplePath(f.painted) || preset.painted || sceneBackground(scene);
   if (!sketchUrl || !paintedUrl) return null;
   const config = sanitizeConfig(deepMerge(sanitizeConfig(preset.config), f.override ?? {}));
   // podpowiedzi AI wykryto na obrazie presetu — przy innym obrazie malowanym (scena / tło) byłyby w złych miejscach

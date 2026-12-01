@@ -18,8 +18,8 @@
   const q = new URLSearchParams(location.search), set = q.get("set") || "ulica";
   const load = async (src) => { const i = new Image(); i.src = src; await i.decode(); return i; };
   const painted = document.getElementById("painted");
-  const sketch = await load(`../samples/${set}/sketch.png`);
-  painted.src = `../samples/${set}/painted.png`; await painted.decode();
+  const sketch = await load(`../samples/${set}/sketch.webp`);
+  painted.src = `../samples/${set}/painted.webp`; await painted.decode();
   const frame = document.getElementById("frame"), cam = document.getElementById("cam");
   const aspect = painted.naturalWidth / painted.naturalHeight;
   const fit = () => { const sw = innerWidth, sh = innerHeight - 40, w = Math.min(sw, sh * aspect); frame.style.width = w + "px"; frame.style.height = w / aspect + "px"; };

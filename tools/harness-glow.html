@@ -36,7 +36,7 @@
   async function load(set) {
     const my = ++token;
     if (cur) { cur.dispose(); cur = null; }
-    const [sketch, painted] = await Promise.all([loadImage(`../samples/${set}/sketch.png`), loadImage(`../samples/${set}/painted.png`)]);
+    const [sketch, painted] = await Promise.all([loadImage(`../samples/${set}/sketch.webp`), loadImage(`../samples/${set}/painted.webp`)]);
     if (my !== token) return;
     const cam = document.createElement("div");
     cam.className = "cam";

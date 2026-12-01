@@ -22,7 +22,7 @@
   const cfg = sanitizeConfig({ effectId: q.get("effect") || "spread", ...over });
   const player = new RevealPlayer({
     container: document.getElementById("stage"),
-    sketchUrl: `../samples/${set}/sketch.png`, paintedUrl: `../samples/${set}/painted.png`, config: cfg, fit: "contain",
+    sketchUrl: `../samples/${set}/sketch.webp`, paintedUrl: `../samples/${set}/painted.webp`, config: cfg, fit: "contain",
   });
   window.player = player;
   const t0 = performance.now();

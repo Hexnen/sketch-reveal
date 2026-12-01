@@ -9,7 +9,7 @@ import { attachNewspaper, cancelNewspaper, newspaperDebug, onTearDownNewspaper, 
 import { registerAiTypes } from "./ai-image.mjs";
 import { registerPerfSettings } from "./store.mjs";
 import { openKeys, registerKeysMenu } from "./keys-app.mjs";
-import { getPreset, listPresets, registerStore, resolveNewspaper, resolveScene } from "./store.mjs";
+import { getPreset, listPresets, migrateSamplePaths, registerStore, resolveNewspaper, resolveScene } from "./store.mjs";
 import { warmShaders } from "./fx/shader-warm.mjs";
 import { getSetting, life } from "./sync.mjs";
 
@@ -97,6 +97,7 @@ life.once("ready", () => {
   // rozgrzewka gazety (fonty + pierwsze malowanie strony) tylko tam, gdzie gazeta może zagrać: GM (podgląd, edytor) albo
   // świat ma scenę z gazetą; scena, która dostanie gazetę później, rozgrzewa ją w updateScene
   if (game.user.isGM || game.scenes.some((s) => resolveNewspaper(s))) warmNewspaperFont();
+  if (game.user.isGM) migrateSamplePaths().catch((e) => console.warn(`${MODULE_ID} | migracja ścieżek przykładów`, e)); // SR-13, raz na świat
   if (game.user.isGM) {
     const later = () => { apps().catch(() => {}); loadSceneTab().catch(() => {}); };
     if (globalThis.requestIdleCallback) requestIdleCallback(later, { timeout: 5000 }); else setTimeout(later, 1000);

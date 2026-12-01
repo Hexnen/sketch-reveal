@@ -8,6 +8,12 @@ import { DEFAULT_TITLE, sanitizeTitle } from "./fx/title.mjs";
 
 export const MODULE_ID = "sketch-reveal";
 
+/* Wbudowane przykłady były PNG do 0.2.10, potem WebP (SR-13). Presety użytkownika, flagi scen i stare paczki mogą trzymać
+   starą ścieżkę: mapujemy przy odczycie i odtwarzaniu tylko te 6 plików (inne PNG zostają nietknięte). */
+const OLD_SAMPLE_PNG = /^(.*?\bmodules\/sketch-reveal\/samples\/(?:ulica|miasto|baza)\/(?:sketch|painted))\.png(?=$|[?#])/i;
+/** Stara ścieżka wbudowanego przykładu (…/samples/<zestaw>/<sketch|painted>.png) → .webp; wszystko inne bez zmian. */
+export const samplePath = (u) => (typeof u === "string" ? u.replace(OLD_SAMPLE_PNG, "$1.webp") : u);
+
 
 export function defaultConfig() {
   const eff = Core.EFFECTS[0];
