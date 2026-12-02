@@ -1,7 +1,7 @@
 import { T } from "./util.mjs";
 import { MODULE_ID, sanitizeConfig } from "./config.mjs";
 import {
-  armTransition, cancelTransition, noteSceneActivation, preloadImages, registerSocket, registerSplashState, runTransition,
+  armTransition, cancelTransition, noteSceneActivation, preloadImages, registerSocket, runTransition,
   runTransitionBarrier, sawSceneActivation, syncIdForScene, transitionReadyOnly, transitionSyncId,
 } from "./play.mjs";
 import { onAirPresetId, onPresetsChanged, onUserConnected, previewTicker, registerTickerState, restoreTicker, startTicker, stopTicker, tickerDebug, toggleTicker } from "./ticker-play.mjs";
@@ -45,7 +45,6 @@ life.once("init", () => {
     name: "SKETCHREVEAL.Settings.Preload.Name", hint: "SKETCHREVEAL.Settings.Preload.Hint",
     scope: "client", config: true, type: new foundry.data.fields.BooleanField({ initial: true }),
   });
-  registerSplashState();
   registerTickerState();
   registerPerfSettings();
   // config: false — v14 pokazuje graczom ustawienia KLIENTA w „Konfiguruj ustawienia” (`restricted` działa tylko dla świata),

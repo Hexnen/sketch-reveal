@@ -1,8 +1,14 @@
-/* Synchronizacja nakładek między klientami: splash dla wszystkich (stan świata `splashState`, bariera gotowości, zegar)
-   i wspólny start przejść scen. Wydzielone z play.mjs (C7), bez zmian kodu; nakładki (splash, przejście) zostają w play.mjs. */
+/* Synchronizacja nakładek między klientami: splash dla wszystkich (fazy GM-a, bariera gotowości, zegar)
+   i wspólny start przejść scen. Wydzielone z play.mjs (C7); nakładki (splash, przejście) zostają w play.mjs.
+   SR-4 (2026-12-02): fazy prepare/go/tgo/close nie idą już przez ustawienie świata `splashState` (zapis do bazy przy każdej
+   fazie, dokument Setting na zawsze, `settings.set` bez odpowiedzi nigdy się nie kończył — F18 — i wieszał barierę), tylko
+   wiadomością `splash` na gnieździe modułu (S4: efekt chwilowy, nie stan). Uwierzytelnienie jak dotąd: przyjmowane tylko od
+   GM-a, nadawcę podaje serwer (F3). Nadawca stosuje fazę u siebie sam (serwer nie odsyła rozgłoszenia nadawcy), karty-siostry
+   GM-a dostają ją jak dotąd. Spóźniony klient nadal nie dostaje trwającego splasha (jak przy onChange). Wszyscy klienci muszą
+   mieć tę samą wersję modułu (stary klient słucha ustawienia). */
 import { MODULE_ID } from "./config.mjs";
 import { getPreset, presetPayload } from "./store.mjs";
-import { busEmit, busListen, busOn, scope } from "./sync.mjs";
+import { busEmit, busListen, busOn, fromGM, scope } from "./sync.mjs";
 import { createSyncHud } from "./sync-hud.mjs";
 import { closeCurrent, preloadImages, stageSplash } from "./play.mjs";
 
@@ -28,12 +34,15 @@ const epoch = () => performance.timeOrigin + performance.now();
 const staged = new Map(); // id sesji → s (po stronie klienta)
 const runs = new Map();   // id sesji → { ready, failed, expected, wake() } (po stronie GM-inicjatora)
 
-export function registerSplashState() {
-  game.settings.register(MODULE_ID, "splashState", { scope: "world", config: false, type: Object, default: {}, onChange: (v) => onSplashState(v) });
+/** GM: faza splasha / przejścia do wszystkich klientów: u siebie od razu, innym (także swoim kartom-siostrom) gniazdem. */
+function sendPhase(v) {
+  if (!game.user.isGM) return;
+  const msg = { ...v, at: Date.now() };
+  try { onSplashState(msg); } finally { busEmit({ ...msg, action: "splash" }); }
 }
 
 function onSplashState(v) {
-  if (!v || typeof v.id !== "string") return;
+  if (!v || typeof v.id !== "string" || typeof v.phase !== "string") return;
   if (v.phase === "prepare") {
     const preset = getPreset(v.presetId);
     if (preset) clientPrepare(v.id, presetPayload(preset));
@@ -146,9 +155,9 @@ export async function showSplashToAll(presetId) {
     run.heard.set(m.userId, { at: performance.now(), visible: m.visible });
   });
   let hud, ticker;
-  const state = (phase, extra = {}) => game.settings.set(MODULE_ID, "splashState", { id, presetId, phase, at: Date.now(), ...extra });
+  const state = (phase, extra = {}) => sendPhase({ id, presetId, phase, ...extra });
   try {
-    await state("prepare");
+    state("prepare");
     t0 = performance.now();
     hud = createSyncHud(expected, run);
     ticker = setInterval(() => run.wake(), 500);
@@ -161,10 +170,10 @@ export async function showSplashToAll(presetId) {
     }
     const failed = [...run.failed].map((u) => game.users.get(u)?.name).filter(Boolean).map(foundry.utils.escapeHTML);
     if (failed.length) ui.notifications.warn(game.i18n.format("SKETCHREVEAL.Sync.Failed", { names: failed.join(", ") }));
-    await state("go", { startAt: epoch() + START_LEAD_MS });
+    state("go", { startAt: epoch() + START_LEAD_MS });
   } catch (e) {
     console.error(`${MODULE_ID} | pokaż wszystkim`, e);
-    try { await state("close"); } catch { /* */ } // nie zostawiaj klientów za zasłoną po wyjątku
+    try { state("close"); } catch { /* */ } // nie zostawiaj klientów za zasłoną po wyjątku
     throw e;
   } finally {
     clearInterval(ticker); hud?.dispose(); hooks.dispose();
@@ -179,13 +188,15 @@ export function preloadForAll(urls) {
   return preloadImages(urls);
 }
 
-/** GM: zamknij splash (i przejście) u wszystkich — przez stan świata (tylko GM może zapisać). */
+/** GM: zamknij splash (i przejście) u wszystkich (faza przyjmowana tylko od GM-a). */
 export function broadcastClose() {
   closeCurrent();
-  return game.settings.set(MODULE_ID, "splashState", { id: foundry.utils.randomID(), phase: "close", at: Date.now() });
+  sendPhase({ id: foundry.utils.randomID(), phase: "close" });
 }
 
 export function registerSocket() {
+  // fazy splasha / przejścia: tylko od GM-a (nadawca od serwera); typy pól sprawdza onSplashState / clientGo
+  busOn("splash", (msg, senderId) => { if (fromGM(senderId)) onSplashState(msg); });
   busOn("ready", (msg) => { if (typeof msg.id === "string" && runs.has(msg.id)) onReady(msg); });
   // synchronizacja zegara: inicjator odpowiada swoim czasem
   busOn("tsync", (msg) => { if (typeof msg.id === "string" && typeof msg.userId === "string" && runs.has(msg.id)) busEmit({ action: "tsync-r", id: msg.id, to: msg.userId, c0: msg.c0, g: epoch() }); });
@@ -296,7 +307,7 @@ export async function runTransitionBarrier(sceneId, syncId) {
     await Promise.race([allDone, sleep(TRANSITION_SYNC_WAIT_MS).then(() => false)]);
     if (run.cancelled) return;
     transitionGoSeen.delete(syncId);
-    await game.settings.set(MODULE_ID, "splashState", { id: syncId, phase: "tgo", startAt: epoch() + START_LEAD_MS, at: Date.now() });
+    sendPhase({ id: syncId, phase: "tgo", startAt: epoch() + START_LEAD_MS });
   } finally {
     clearInterval(ticker);
     run.cancel = null;

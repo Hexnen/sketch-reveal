@@ -28,15 +28,18 @@ export const readSetting = (key, fallback) => { try { return game.settings.get(M
 const SOCKET = `module.${MODULE_ID}`;
 const handlers = new Map(); // action → fn(msg)
 
-/** Obsługa wiadomości `{action, ...}`; walidację pól robi handler (gniazdo nie jest uwierzytelnione). */
+/** Obsługa wiadomości `{action, ...}`: fn(msg, senderId). Treść nie jest walidowana (robi to handler), ale `senderId`
+ *  wstawia serwer (F3), więc można mu ufać — `fromGM(senderId)` zastępuje uwierzytelnienie zapisem ustawienia świata. */
 export function busOn(action, fn) { handlers.set(action, fn); }
+/** Nadawca wiadomości (id od serwera) jest GM-em. */
+export const fromGM = (senderId) => !!game.users.get(senderId)?.isGM;
 /** Rozgłoszenie do pozostałych klientów (nadawca nie dostaje własnej wiadomości). */
 export function busEmit(msg) { game.socket.emit(SOCKET, msg); }
 /** Jedyny `game.socket.on` modułu (wołany raz, w `ready`). */
 export function busListen() {
-  game.socket.on(SOCKET, (msg) => {
+  game.socket.on(SOCKET, (msg, senderId) => {
     if (!msg || typeof msg !== "object") return;
-    handlers.get(msg.action)?.(msg);
+    handlers.get(msg.action)?.(msg, senderId);
   });
 }
 

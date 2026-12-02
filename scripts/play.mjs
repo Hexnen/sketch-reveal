@@ -1,5 +1,5 @@
 /* Nakładki: splash (pełny ekran, modalny) i przejście sceny (nakładka nad płótnem, rozpływa się w żywą scenę).
-   Splash dla wszystkich: STAN idzie przez ustawienie świata `splashState` (zapis tylko GM — uwierzytelnione przez serwer),
+   Splash dla wszystkich: fazy GM-a idą wiadomością `splash` na gnieździe (przyjmowane tylko od GM-a, nadawca od serwera; SR-4),
    odpowiedzi klientów (ready/phase) i diagnostyka (ping/pong) przez gniazdo `module.sketch-reveal`.
    Dwa kroki: "prepare" (każdy klient ładuje obrazy i buduje efekt za zasłoną) → "ready" → GM czeka na wszystkich
    aktywnych (albo na limit czasu) → "go" (wszyscy startują razem). */
@@ -9,7 +9,7 @@ import { clientPerf } from "./store.mjs";
 import { canSkipOverlay } from "./sync.mjs";
 import { sleep, READY_TIMEOUT_MS, syncClock, reportTransitionReady, transitionStart } from "./splash-sync.mjs";
 export { createSyncHud } from "./sync-hud.mjs";
-export { registerSplashState, showSplashToAll, preloadForAll, broadcastClose, registerSocket, transitionSyncId, noteSceneActivation, sawSceneActivation, syncIdForScene, prepareTransitionSync, awaitTransitionGo, transitionReadyOnly, runTransitionBarrier } from "./splash-sync.mjs";
+export { showSplashToAll, preloadForAll, broadcastClose, registerSocket, transitionSyncId, noteSceneActivation, sawSceneActivation, syncIdForScene, prepareTransitionSync, awaitTransitionGo, transitionReadyOnly, runTransitionBarrier } from "./splash-sync.mjs";
 
 let currentSplash = null;     // { overlay, player, close() }
 let currentTransition = null; // { overlay, player, close() }
