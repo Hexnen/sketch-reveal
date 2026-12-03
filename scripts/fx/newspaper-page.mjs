@@ -1,6 +1,7 @@
 /* „Wirująca gazeta”: wspólne narzędzia malowania strony (proza, skład, raster, wykończenie papieru). Wydzielone z newspaper.mjs (C7), bez zmian kodu. */
 import { halftoneGrid, halftoneRaster, halftoneTone } from "./halftone.mjs";
 import { clamp } from "./newspaper-config.mjs";
+import { workerClient } from "./worker-client.mjs";
 
 /* ================================================================ losowość i proza */
 function mulberry(seed) {
@@ -226,34 +227,18 @@ function halftone(g, src, rect, cell, ink, paper) {
  * Raster odbitki (w × h) w wątku roboczym — sesja fotografa nie gubi klatek na słabszym sprzęcie. Obietnica ImageBitmap
  * albo null (brak wątku, błąd, brak odpowiedzi w 2 s) → wtedy raster w wątku głównym. Wątek wspólny dla wszystkich gazet.
  */
-let printWorker = null, printSeq = 0;
-const printJobs = new Map();
+const printWorker = workerClient(new URL("./halftone-worker.mjs", import.meta.url), {
+  needs: ["OffscreenCanvas", "createImageBitmap"],
+  onLate: (d) => d?.bitmap?.close?.(), // odpowiedź po limicie czasu
+  onFail: (e) => console.warn("newspaper | wątek rastra odbitek niedostępny — raster w wątku głównym", e?.message ?? e),
+});
 function halftoneOffThread(src, w, h, cell, ink, paper) {
-  if (printWorker === false || typeof Worker !== "function" || typeof OffscreenCanvas !== "function" || typeof createImageBitmap !== "function") return Promise.resolve(null);
-  try {
-    if (!printWorker) {
-      const wk = new Worker(new URL("./halftone-worker.mjs", import.meta.url), { type: "module" });
-      wk.onmessage = (e) => {
-        const job = printJobs.get(e.data?.id);
-        if (job) { printJobs.delete(e.data.id); job(e.data); } else e.data?.bitmap?.close?.(); // po limicie czasu
-      };
-      wk.onerror = (e) => {
-        console.warn("newspaper | wątek rastra odbitek niedostępny — raster w wątku głównym", e?.message ?? e);
-        try { wk.terminate(); } catch { /* */ }
-        printWorker = false;
-        for (const job of printJobs.values()) job({ error: "worker" });
-        printJobs.clear();
-      };
-      printWorker = wk;
-    }
-  } catch { printWorker = false; return Promise.resolve(null); }
-  return createImageBitmap(src).then((bitmap) => new Promise((res) => {
-    if (!printWorker) { bitmap.close?.(); res({ error: "worker" }); return; }
-    const id = ++printSeq;
-    const t = setTimeout(() => { if (printJobs.delete(id)) res({ error: "timeout" }); }, 2000);
-    printJobs.set(id, (r) => { clearTimeout(t); res(r); });
-    printWorker.postMessage({ id, bitmap, w, h, cell, ink, paper }, [bitmap]);
-  })).then((r) => r?.bitmap ?? null, () => null);
+  if (!printWorker.available) return Promise.resolve(null);
+  return createImageBitmap(src).then((bitmap) => {
+    if (!printWorker.available) { bitmap.close?.(); return null; }
+    // przekazana bitmapa jest już odłączona (close bez skutku); nieprzekazana — zwolniona od razu
+    return printWorker.call({ bitmap, w, h, cell, ink, paper }, [bitmap], 2000).then((r) => { if (r?.error) bitmap.close?.(); return r; });
+  }).then((r) => r?.bitmap ?? null, () => null);
 }
 
 /** Bok wycięcia zagiętego rogu w jednostkach u = W/1000 (warstwy światła w newspaper-motion.mjs przycinają się do tego kształtu). */

@@ -8,6 +8,8 @@
      równoważny: (1) src = maska nadal z multiply na bieli, (2) po `load` maski — bez blendu i tła. Powrót (większe krycie)
      przywraca multiply w tym samym kroku co zmiana src. */
 
+import { workerClient } from "./worker-client.mjs";
+
 export const DEFAULT_RESIDUE = 10;
 
 /** Pole UI jak „Szkic spod malunku” w SketchSection.tsx (klucz = `residue` w ustawieniach). */
@@ -29,26 +31,9 @@ export const residueOpacity = (effectProgress, amount) => (Math.max(0, Math.min(
 
 /* ---------------------------------------------------------------- maska (residueMask.ts) */
 
-const WORKER = `
-onmessage = async (e) => {
-  try {
-    const bmp = e.data.bmp || await createImageBitmap(await (await fetch(e.data.src)).blob());
-    const w = bmp.width, h = bmp.height, c = new OffscreenCanvas(w, h);
-    const g = c.getContext('2d', { willReadFrequently: true });
-    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(bmp, 0, 0); bmp.close();
-    const d = g.getImageData(0, 0, w, h), a = d.data;
-    let err = 0;
-    for (let o = 0; o < a.length; o += 4) {
-      const r = a[o], gg = a[o + 1], b = a[o + 2];
-      const mx = r > gg ? (r > b ? r : b) : (gg > b ? gg : b), mn = r < gg ? (r < b ? r : b) : (gg < b ? gg : b);
-      const L = (mx + mn + 1) >> 1, e1 = mx - L > L - mn ? mx - L : L - mn;
-      if (e1 > err) err = e1;
-      a[o] = 0; a[o + 1] = 0; a[o + 2] = 0; a[o + 3] = 255 - L;
-    }
-    g.putImageData(d, 0, 0);
-    postMessage({ blob: await c.convertToBlob({ type: 'image/png' }), maxErr: err });
-  } catch (x) { postMessage({ err: String(x) }); }
-};`;
+/* Maska liczona w residue-worker.mjs: jeden wspólny worker z pliku modułu (bez blob: URL — URL.createObjectURL i nowy worker na
+   każdą budowę warstw blokowały wątek główny przy pierwszym splashu, stall-audit 2026-12-03); kończy się po chwili bezczynności. */
+const maskWorker = workerClient(new URL("./residue-worker.mjs", import.meta.url), { idleMs: 15000, needs: ["OffscreenCanvas", "createImageBitmap"] });
 
 const cache = new WeakMap();
 
@@ -62,27 +47,17 @@ export function residueMask(img) {
 }
 
 async function buildMask(img) {
-  if (typeof Worker === "undefined" || typeof OffscreenCanvas === "undefined" || typeof createImageBitmap !== "function"
-    || !img.naturalWidth || !img.naturalHeight) return null;
-  let url = "", wk = null;
+  if (!maskWorker.available || !img.naturalWidth || !img.naturalHeight) return null;
   try {
+    // start w osobnym zadaniu: budowa warstw (createResidue) nie płaci za uruchomienie workera
+    await new Promise((r) => setTimeout(r, 0));
     const src = img.currentSrc || img.src;
     // http(s)/blob: dekoduje worker; inne (np. data:) — migawka w wątku głównym
     const bmp = /^(https?|blob):/.test(src) ? null : await createImageBitmap(img);
-    url = URL.createObjectURL(new Blob([WORKER], { type: "text/javascript" }));
-    wk = new Worker(url);
-    const w = wk;
-    const r = await new Promise((res) => {
-      w.onmessage = (e) => res(e.data);
-      w.onerror = () => res({ err: "worker" });
-      if (bmp) w.postMessage({ bmp }, [bmp]); else w.postMessage({ src: new URL(src, location.href).href });
-    });
+    const r = bmp ? await maskWorker.call({ bmp }, [bmp]) : await maskWorker.call({ src: new URL(src, location.href).href });
     return r.blob && typeof r.maxErr === "number" ? { blob: r.blob, maxErr: r.maxErr } : null;
   } catch {
     return null;
-  } finally {
-    wk?.terminate();
-    if (url) URL.revokeObjectURL(url);
   }
 }
 

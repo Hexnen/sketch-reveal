@@ -1,95 +1,137 @@
 /* Rozgrzewka shaderów (dev/perf-audit.md F4). Pierwsza kompilacja programów WebGL efektu na świeżym profilu przeglądarki
    blokuje wątek główny na ~1 s (synchroniczne getShaderParameter/getProgramParameter zaraz po kompilacji). Tu te same
-   programy (te same źródła — ta sama funkcja create() rdzenia) kompilują się zawczasu na osobnym, małym płótnie, z
-   KHR_parallel_shader_compile i BEZ zapytań blokujących: czekamy na COMPLETION_STATUS_KHR między zadaniami, potem kontekst
-   jest zwalniany. Właściwe przygotowanie trafia już w pamięć programów GPU przeglądarki. Nic nie jest rysowane ani
-   pokazywane; bez rozszerzenia rozgrzewka nic nie robi (stan jak dotąd). */
+   programy (te same źródła — ta sama funkcja create() rdzenia) kompilują się zawczasu i właściwe przygotowanie trafia już w
+   pamięć programów GPU przeglądarki. Nic nie jest rysowane ani pokazywane.
+   Od 2026-12-03 (stall-audit): create() rdzenia biegnie na NAGRYWAJĄCEJ atrapie kontekstu (żadnego wywołania GL, żadnego
+   nowego kontekstu w wątku głównym — dawniej osobny kontekst WebGL2 na każdy rodzaj, getContext 150–170 ms przy zajętym GPU),
+   a zebrane źródła programów kompiluje JEDEN wątek roboczy (shader-warm-worker.mjs) na własnym kontekście OffscreenCanvas.
+   Bez workera, OffscreenCanvas albo KHR_parallel_shader_compile rozgrzewka nic nie robi (stan jak bez niej). */
 import * as Core from "../../vendor/reveal-core.js";
+import { workerClient } from "./worker-client.mjs";
 
-const done = new Map(); // klucz → Promise<boolean>
-/** Diagnostyka (harness): czasy i liczba programów na rodzaj. */
+const done = new Map(); // rodzaj → { p: Promise<boolean>, start() } (partia rozgrzewki, start idempotentny)
+/** Diagnostyka (harness): czasy i liczba programów na partię. */
 export const stats = [];
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Płótno, którego kontekst WebGL2 kompiluje równolegle i nigdy nie czeka na wynik kompilacji (programy zbierane do `progs`). */
-function warmCanvas() {
-  const c = document.createElement("canvas");
-  c.width = 16; c.height = 16;
-  const orig = c.getContext.bind(c);
-  const st = { gl: null, ext: null, progs: [], refused: false };
-  c.getContext = (type, attrs) => {
-    if (type !== "webgl2") return null; // tylko WebGL2 (rdzeń) — inne konteksty = brak rozgrzewki
-    if (st.gl) return st.gl;
-    const g = orig("webgl2", attrs);
-    if (!g) return null;
-    const ext = g.getExtension("KHR_parallel_shader_compile");
-    if (!ext) { st.refused = true; return null; }
-    st.gl = g; st.ext = ext;
-    const COMPILE = g.COMPILE_STATUS, LINK = g.LINK_STATUS;
-    const gsp = g.getShaderParameter.bind(g), gpp = g.getProgramParameter.bind(g), cp = g.createProgram.bind(g);
-    // zapytania synchroniczne (czekają na GPU) zastąpione odpowiedziami bez czekania; rysowanie na tym kontekście nie ma znaczenia
-    g.getShaderParameter = (s, p) => (p === COMPILE ? true : gsp(s, p));
-    g.getProgramParameter = (pr, p) => (p === LINK ? true : gpp(pr, p));
-    g.createProgram = () => { const p = cp(); if (p) st.progs.push(p); return p; };
-    g.getUniformLocation = () => null;
-    g.getAttribLocation = () => -1;
-    g.getUniformBlockIndex = () => g.INVALID_INDEX;
-    g.getError = () => g.NO_ERROR;
-    g.readPixels = () => {};
-    g.drawArrays = () => {}; g.drawElements = () => {}; g.drawArraysInstanced = () => {}; g.drawElementsInstanced = () => {};
-    g.useProgram = () => {};
-    return g;
-  };
-  return { c, st };
-}
-
-/** Czekaj (bez blokowania) aż GPU skończy kompilację i linkowanie wszystkich programów; potem zwolnij kontekst. */
-async function settle(st, maxMs = 30000) {
-  const t0 = performance.now();
-  const gl = st.gl, ext = st.ext;
-  if (!gl) return false;
-  const gpp = WebGL2RenderingContext.prototype.getProgramParameter;
-  while (performance.now() - t0 < maxMs) {
-    if (gl.isContextLost()) return false;
-    if (st.progs.every((p) => gpp.call(gl, p, ext.COMPLETION_STATUS_KHR))) break;
-    await sleep(50);
-  }
-  try { gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch { /* */ }
-  return true;
-}
-
-const tiny = () => { const c = document.createElement("canvas"); c.width = 8; c.height = 8; const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, 8, 8); return c; };
-
-async function warmOne(kind) {
-  const { c, st } = warmCanvas();
-  let inst = null;
-  const t0 = performance.now();
-  try {
-    if (kind === "glow") inst = Core.createGlow(c, {});
-    else inst = Core.getEffect(kind).create(c);
-  } catch { /* rozgrzewka nieudana — bez skutków */ }
-  const rec = { kind, createMs: Math.round(performance.now() - t0), progs: st.progs.length, refused: st.refused, gl: !!st.gl };
-  stats.push(rec);
-  const ok = await settle(st); // kontekst zwalnia settle(); dispose instancji dopiero potem (jej odroczone loseContext to no-op)
-  try { inst?.dispose?.(); } catch { /* */ }
-  rec.settleMs = Math.round(performance.now() - t0);
-  return ok;
-}
+const warmWorker = workerClient(new URL("./shader-warm-worker.mjs", import.meta.url), { idleMs: 0, needs: ["OffscreenCanvas"] });
 
 /**
- * Rozgrzej programy efektów `effectIds` (i rozbłysku, gdy `glow`) — w tle, po jednym, w czasie bezczynności.
- * Bezpieczne do wołania wielokrotnie (każdy rodzaj raz na sesję).
+ * Atrapa WebGL2RenderingContext: stałe z prototypu, każda metoda bez skutku, a źródła shaderów i powiązania atrybutów są
+ * zapisywane przy linkProgram. Zapytania o stan odpowiadają jak sprawny kontekst (kompilacja/link OK, rozszerzenia są).
  */
-export function warmShaders(effectIds = [], { glow = false } = {}) {
+function recordingGl(canvas, progs) {
+  const P = globalThis.WebGL2RenderingContext?.prototype ?? {};
+  const C = (k) => P[k];
+  const params = { [C("MAX_TEXTURE_SIZE")]: 4096, [C("MAX_RENDERBUFFER_SIZE")]: 4096, [C("MAX_TEXTURE_IMAGE_UNITS")]: 16,
+    [C("MAX_COMBINED_TEXTURE_IMAGE_UNITS")]: 32, [C("MAX_VERTEX_ATTRIBS")]: 16, [C("MAX_DRAW_BUFFERS")]: 8, [C("MAX_COLOR_ATTACHMENTS")]: 8 };
+  const ext = new Proxy({}, { get: (t, k) => (typeof k === "string" && /^[A-Z0-9_]+$/.test(k) ? 0x9000 : () => null) });
+  const fns = {
+    createShader: (type) => ({ type, src: "" }),
+    shaderSource: (sh, src) => { if (sh) sh.src = String(src); },
+    createProgram: () => ({ sh: [], attribs: [], tfv: null }),
+    attachShader: (p, sh) => { p?.sh.push(sh); },
+    bindAttribLocation: (p, i, n) => { p?.attribs.push([i, n]); },
+    transformFeedbackVaryings: (p, v, mode) => { if (p) p.tfv = [[...v], mode]; },
+    linkProgram: (p) => {
+      const vs = p?.sh.find((s) => s?.type === C("VERTEX_SHADER")), fs = p?.sh.find((s) => s?.type === C("FRAGMENT_SHADER"));
+      if (vs?.src && fs?.src) progs.push({ vs: vs.src, fs: fs.src, attribs: [...p.attribs], tfv: p.tfv });
+    },
+    getShaderParameter: () => true,
+    getProgramParameter: (p, pn) => (pn === C("LINK_STATUS") || pn === 0x91b1 ? true : 0),
+    getShaderInfoLog: () => "", getProgramInfoLog: () => "",
+    getParameter: (pn) => params[pn] ?? 0,
+    getExtension: () => ext,
+    getSupportedExtensions: () => [],
+    getError: () => C("NO_ERROR"),
+    isContextLost: () => false,
+    checkFramebufferStatus: () => C("FRAMEBUFFER_COMPLETE"),
+    getShaderPrecisionFormat: () => ({ rangeMin: 127, rangeMax: 127, precision: 23 }),
+    getUniformLocation: () => ({}),
+    getAttribLocation: () => 0,
+    getUniformBlockIndex: () => 0,
+    getContextAttributes: () => ({}),
+    getSyncParameter: () => C("SIGNALED"),
+    clientWaitSync: () => C("ALREADY_SIGNALED"),
+  };
+  const noop = () => {};
+  const obj = () => ({});
+  return new Proxy({}, {
+    get(t, k) {
+      if (k === "canvas") return canvas;
+      if (k === "drawingBufferWidth") return canvas.width;
+      if (k === "drawingBufferHeight") return canvas.height;
+      if (k in fns) return fns[k];
+      if (typeof k !== "string") return undefined;
+      const v = P[k];
+      if (typeof v === "number") return v;
+      if (/^create/.test(k)) return obj; // tekstury, bufory, VAO… — nieprzezroczyste uchwyty
+      return noop;
+    },
+  });
+}
+
+/** Źródła programów, które create() rodzaju `kind` linkuje (bez żadnego wywołania GL). */
+function recordPrograms(kind) {
+  const progs = [];
+  const c = document.createElement("canvas");
+  c.width = 16; c.height = 16;
+  let gl = null;
+  c.getContext = (type) => (type === "webgl2" ? (gl ??= recordingGl(c, progs)) : null);
+  let inst = null;
+  try {
+    inst = kind === "glow" ? Core.createGlow(c, {}) : Core.getEffect(kind).create(c);
+  } catch { /* rozgrzewka częściowa: to, co zdążyło się zlinkować, i tak się przyda */ }
+  try { inst?.dispose?.(); } catch { /* */ }
+  return progs;
+}
+
+/** Jedna partia rodzajów: nagraj programy (każdy rodzaj w osobnym zadaniu), skompiluj je wszystkie w workerze. */
+async function warmBatch(kinds) {
+  const rec = { kinds, recordMs: 0, progs: 0, ms: 0, ok: 0, error: null };
+  stats.push(rec);
+  if (!warmWorker.available) { rec.error = "worker"; return false; }
+  const seen = new Set(), progs = [];
+  for (const [i, k] of kinds.entries()) {
+    if (i) await new Promise((r) => setTimeout(r, 0));
+    const t0 = performance.now();
+    for (const p of recordPrograms(k)) {
+      const key = `${p.vs}\u0000${p.fs}\u0000${JSON.stringify(p.attribs)}\u0000${JSON.stringify(p.tfv)}`;
+      if (!seen.has(key)) { seen.add(key); progs.push(p); }
+    }
+    rec.recordMs += Math.round(performance.now() - t0);
+  }
+  rec.progs = progs.length;
+  if (!progs.length) return false;
+  const r = await warmWorker.call({ progs, maxMs: 30000 });
+  rec.ms = r.ms ?? 0; rec.ok = r.ok ?? 0; rec.error = r.error ?? null;
+  return !r.error;
+}
+
+/** MAX_TEXTURE_SIZE z kontekstu w wątku roboczym (bez tworzenia kontekstu WebGL w wątku głównym — przy zajętym GPU to
+ *  synchroniczne czekanie, sekundy na starcie świata); null = worker niedostępny. */
+export function gpuMaxTextureSize() {
+  return warmWorker.call({ limits: true }).then((r) => (r.maxTex > 0 ? r.maxTex : null));
+}
+
+const idleTask = (fn) => (globalThis.requestIdleCallback ? requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 200));
+
+/**
+ * Rozgrzej programy efektów `effectIds` (i rozbłysku, gdy `glow`) — w tle: nagranie w czasie bezczynności, kompilacja w
+ * wątku roboczym; rodzaje z jednego wywołania idą jedną partią. Bezpieczne do wołania wielokrotnie (każdy rodzaj raz na
+ * sesję; trwająca rozgrzewka rodzaju jest współdzielona). `now` — partia (także czekająca już na bezczynność) startuje w
+ * następnym zadaniu (odtwarzacz czeka na nią przed budową warstw). Obietnica: true = programy w pamięci GPU.
+ */
+export function warmShaders(effectIds = [], { glow = false, now = false } = {}) {
   const kinds = [...new Set(effectIds.filter((id) => { try { return !!Core.getEffect(id); } catch { return false; } }))];
   if (glow) kinds.push("glow");
-  return Promise.all(kinds.map((k) => {
-    if (!done.has(k)) {
-      done.set(k, new Promise((r) => {
-        const go = () => warmOne(k).then(r, () => r(false));
-        if (globalThis.requestIdleCallback) requestIdleCallback(go, { timeout: 4000 }); else setTimeout(go, 200);
-      }));
-    }
-    return done.get(k);
-  }));
+  const fresh = kinds.filter((k) => !done.has(k));
+  if (fresh.length) {
+    let started = false, resolve;
+    const p = new Promise((r) => { resolve = r; });
+    const start = () => { if (started) return; started = true; warmBatch(fresh).then(resolve, () => resolve(false)); };
+    if (now) setTimeout(start, 0); else idleTask(start);
+    for (const k of fresh) done.set(k, { p, start });
+  }
+  if (now) for (const k of kinds) setTimeout(done.get(k).start, 0);
+  return Promise.all(kinds.map((k) => done.get(k).p));
 }

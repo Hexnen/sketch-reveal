@@ -10,6 +10,7 @@ import {
   DEFAULT_PERF, createAutoQuality, createFpsBadge, createFpsMeter, createFrameGate, previewSide, sanitizePerf,
 } from "./fx/perf.mjs";
 import { createResidue, sceneIsolation } from "./fx/residue.mjs";
+import { gpuMaxTextureSize, warmShaders } from "./fx/shader-warm.mjs";
 import { createTitle } from "./fx/title.mjs";
 
 /** Teksty znaczników FPS / auto-jakości z lang (poza Foundry, np. w harnessach: domyślne z perf.mjs). */
@@ -33,6 +34,16 @@ export function revealMaxSide() {
     if (gl) { maxSideCache = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE)); gl.getExtension("WEBGL_lose_context")?.loseContext(); }
   } catch { /* zostaje 4096 */ }
   return maxSideCache;
+}
+
+let maxSideP = null;
+/** revealMaxSide() bez kontekstu WebGL w wątku głównym (limit z wątku roboczego); bez workera — revealMaxSide(). */
+function revealMaxSideAsync() {
+  if (maxSideCache) return Promise.resolve(maxSideCache);
+  return (maxSideP ??= gpuMaxTextureSize().catch(() => null).then((m) => {
+    if (!maxSideCache) { if (m > 0) maxSideCache = Math.min(4096, m); else revealMaxSide(); }
+    return maxSideCache;
+  }));
 }
 
 async function loadImage(src) {
@@ -86,15 +97,20 @@ export function fetchImageBlob(url) {
 }
 
 /**
- * Czy tekstura z ImageBitmap tego pliku jest bajt w bajt ta sama co z <img>? Tylko nieprzezroczysty PNG bez zarządzania
- * kolorem (iCCP/cHRM/gAMA/cICP/tRNS) — zmierzone. JPEG (także bez EXIF i ICC), WebP, PNG z alfą lub profilem, AVIF, GIF,
- * SVG… — bez bliźniaka (tam ImageBitmap dawał inne piksele: dekoder, premultiplikacja, konwersja koloru).
+ * Czy tekstura z ImageBitmap tego pliku jest bajt w bajt ta sama co z <img>? Zmierzone (readPixels tekstury, ANGLE D3D11):
+ * - nieprzezroczysty PNG bez zarządzania kolorem (iCCP/cHRM/gAMA/cICP/tRNS);
+ * - prosty WebP bez alfy: stratny „VP8 ” (wbudowane przykłady, q80/q95) i bezstratny „VP8L” z bitem alfy = 0 (2026-12-03).
+ *   Rozszerzony „VP8X” (profil ICC, EXIF, alfa, animacja) — bez bliźniaka.
+ * JPEG (także bez EXIF i ICC), PNG z alfą lub profilem, AVIF, GIF, SVG… — bez bliźniaka (tam ImageBitmap dawał inne piksele:
+ * dekoder, premultiplikacja, konwersja koloru).
  */
 export async function bitmapSafe(blob) {
   try {
     const b = new Uint8Array(await blob.slice(0, Math.min(blob.size, 256 * 1024)).arrayBuffer());
     const u32 = (o) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
     const tag = (o) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
+    // WebP: RIFF....WEBP + pierwszy fragment; VP8L: bajt 20 = 0x2f, potem 14+14 bitów rozmiaru i bit alfy (bit 4 bajtu 24)
+    if (tag(0) === "RIFF" && tag(8) === "WEBP") return tag(12) === "VP8 " || (tag(12) === "VP8L" && b[20] === 0x2f && !(b[24] & 0x10));
     if (!(b[0] === 0x89 && tag(1).startsWith("PNG")) || tag(12) !== "IHDR" || b[25] === 4 || b[25] === 6) return false; // PNG bez kanału alfa
     for (let o = 8; o + 8 <= b.length;) {
       const n = u32(o), t = tag(o + 4);
@@ -174,6 +190,9 @@ function closeLater(bitmaps) {
 const yieldTask = () => (globalThis.scheduler?.yield ? globalThis.scheduler.yield()
   : new Promise((r) => { const ch = new MessageChannel(); ch.port1.onmessage = () => { ch.port1.close(); r(); }; ch.port2.postMessage(0); }));
 
+/** Najdłuższe czekanie przygotowania na rozgrzewkę shaderów efektu (ms). */
+const WARM_WAIT_MS = 4000;
+
 /* ---------------------------------------------------------------- odtwarzacz */
 export class RevealPlayer {
   /**
@@ -237,7 +256,9 @@ export class RevealPlayer {
     this.uploadTwins = [!!s0.up, !!p0.up]; // diagnostyka: czy tekstury idą z ImageBitmap
     this._ph("images-loaded");
     if (this.disposed) return;
-    const [sketch, painted] = await Promise.all([fitPic(s0, this._owned), fitPic(p0, this._owned)]);
+    const max = await revealMaxSideAsync();
+    if (this.disposed) return;
+    const [sketch, painted] = await Promise.all([fitPic(s0, this._owned, max), fitPic(p0, this._owned, max)]);
     if (this.disposed) return;
     this.W = imgW(painted.src); this.H = imgH(painted.src);
     // szkic o innym rozmiarze niż malunek: rdzeń zakłada ten sam rozmiar → przeskaluj szkic na rozmiar malunku
@@ -261,6 +282,11 @@ export class RevealPlayer {
     this.cameraCtl = createCamera({ el: this.cam, camera: this.camera, total: this.total, aspect: this.aspect });
 
     this._ph("title-camera-ready");
+    // programy efektu (i rozbłysku) skompilowane poza wątkiem głównym, zanim create() je zlinkuje: wtedy link to trafienie w
+    // pamięć programów GPU, a nie ~0,1–1 s synchronicznego czekania (pierwszy splash przed końcem rozgrzewki z `ready`).
+    // Za zasłoną/barierą; po WARM_WAIT_MS budowa idzie dalej jak dawniej.
+    await Promise.race([warmShaders([cfg.effectId], { glow: this.glowSec > 0, now: true }), new Promise((r) => setTimeout(r, WARM_WAIT_MS))]);
+    if (this.disposed) return;
     await this._buildLayers(await this._side_for(this.perf));
     this._ph("layers-ready");
     if (this.disposed) return;

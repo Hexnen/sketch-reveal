@@ -25,6 +25,13 @@ export async function ensurePaperFont(family, timeoutMs = 1500) {
 }
 const fontOk = new Set();
 
+/** `fn()` (synchroniczne) z każdym nowym kontekstem 2D płótna w pamięci CPU (willReadFrequently) — tylko na czas wywołania. */
+function onCpuCanvases(fn) {
+  const P = HTMLCanvasElement.prototype, orig = P.getContext;
+  P.getContext = function (type, opts) { return orig.call(this, type, type === "2d" ? { ...opts, willReadFrequently: true } : opts); };
+  try { return fn(); } finally { P.getContext = orig; }
+}
+
 /**
  * Rozgrzewka w czasie bezczynności (np. po wczytaniu świata): kroje + jedna mała strona każdego wyglądu, żeby pierwsza
  * prawdziwa gazeta nie płaciła za kompilację kodu malowania i pierwsze użycie krojów. Raz na sesję; nic nie zostaje w DOM.
@@ -35,14 +42,21 @@ export function prewarmNewspaper({ family = null, sansFamily = null, condFamily 
   return (prewarmNewspaper.done = (async () => {
     const [a, b, c] = await Promise.all([ensurePaperFont(family, 4000), ensurePaperFont(sansFamily, 4000), ensurePaperFont(condFamily, 4000)]);
     const fonts = { serif: a ? family : null, sans: b ? sansFamily : null, cond: c ? condFamily : null };
-    const photo = mk(192, 108), pg = photo.getContext("2d"), gr = pg.createLinearGradient(0, 0, 192, 108);
-    gr.addColorStop(0, "#2a3440"); gr.addColorStop(1, "#c9b48a");
-    pg.fillStyle = gr; pg.fillRect(0, 0, 192, 108);
+    // Strona próbna malowana na płótnach w pamięci CPU (willReadFrequently): raster półtonu czyta zdjęcie i wycinki przez
+    // drawImage → getImageData, a z płótna na GPU to synchroniczny odczyt z procesu GPU — przy ładowaniu świata (GPU zajęty
+    // kompilacją programów) 0,3–1,9 s w jednym zadaniu (stall-audit 2026-12-03). Ten sam kod malowania i kroje (to one są
+    // rozgrzewane); strona próbna i tak jest wyrzucana, więc inna rasteryzacja CPU niczego nie zmienia na ekranie.
+    const photo = onCpuCanvases(() => {
+      const ph = mk(192, 108), pg = ph.getContext("2d"), gr = pg.createLinearGradient(0, 0, 192, 108);
+      gr.addColorStop(0, "#2a3440"); gr.addColorStop(1, "#c9b48a");
+      pg.fillStyle = gr; pg.fillRect(0, 0, 192, 108);
+      return ph;
+    });
     for (const style of ["classic", "modern"]) {
       await idle();
       const data = sanitizeNewspaper({ style });
       const args = { W: 420, photo, aspect: 16 / 9, data, seed: 1, fonts, lite: false, cssScale: 1, shots: null };
-      (style === "modern" ? paintModern : paintPage)(args);
+      onCpuCanvases(() => (style === "modern" ? paintModern : paintPage)(args));
     }
     return true;
   })().catch(() => false));
