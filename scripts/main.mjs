@@ -221,6 +221,7 @@ life.on("renderSceneConfig", (...args) => {
 
 
 /* ---- przeciągnięcie obrazka presetu z menedżera na pasek makr → makro „pokaż wszystkim” */
+// hook-veto: our preset drop type is handled here, core must not touch it
 life.on("hotbarDrop", (bar, data, slot) => {
   if (data?.type !== "SketchRevealPreset") return;
   if (!game.user.isGM) return false; // gracze nie dostają powiadomień modułu
