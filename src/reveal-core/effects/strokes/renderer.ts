@@ -118,6 +118,7 @@ export function createStrokesRenderer(canvas: HTMLCanvasElement, opts: StrokesOp
   let genReady: Promise<void> = Promise.resolve();
   let debounce: ReturnType<typeof setTimeout> | null = null;
   let workKey = "";
+  let imgSeq = 0; // setImages: odroczony odczyt obrazu roboczego należy do ostatniego wywołania
   /** Harmonogram w trakcie liczenia (krojony) — do jego końca render pokazuje poprzedni. */
   let schedToken: CancelToken = { cancelled: true };
   let schedPending = false;
@@ -402,8 +403,8 @@ export function createStrokesRenderer(canvas: HTMLCanvasElement, opts: StrokesOp
       imgW = pa instanceof HTMLImageElement ? pa.naturalWidth : pa.width;
       imgH = pa instanceof HTMLImageElement ? pa.naturalHeight : pa.height;
       hasImages = true;
-      work = readImage(painted, WORK_SIDE);
-      workKey = imageFingerprint(work);
+      work = null;
+      workKey = "";
       sketchSrc = sketch;
       sketchWork = null;
       set = null;
@@ -412,8 +413,22 @@ export function createStrokesRenderer(canvas: HTMLCanvasElement, opts: StrokesOp
       cov = null;
       schedToken.cancelled = true;
       schedPending = false;
+      token.cancelled = true;
       ver++;
-      startGeneration();
+      // Obraz roboczy (zmniejszony odczyt pikseli, ~25–30 ms przy 2752 px) w NASTĘPNYM zadaniu — nie razem z uploadem tekstur
+      // (stall-audit 2026-12-04: jedno zadanie 87 ms). Generowanie i tak było asynchroniczne; ten sam odczyt, te same bajty.
+      // `ready` od razu obejmuje odroczony start (whenReady() wołane zaraz po setImages czeka na listę z TEGO obrazu).
+      const seq = ++imgSeq;
+      ready = genReady = new Promise<void>((r) => setTimeout(r, 0)).then(() => {
+        if (disposed) return undefined;
+        if (seq !== imgSeq) return genReady; // nowszy setImages (jego obietnica, nie ta sama)
+        work = readImage(painted, WORK_SIDE);
+        workKey = imageFingerprint(work);
+        ver++;
+        if (debounce) { clearTimeout(debounce); debounce = null; }
+        startGeneration();
+        return ready;
+      });
     },
     setParams(p: Partial<EffectParams>) {
       params = mergeStrokes(params, p);

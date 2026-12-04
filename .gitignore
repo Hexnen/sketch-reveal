@@ -6,3 +6,7 @@ tools/fonts/LICENSE-modesto-condensed.txt
 
 # demo recordings stay local
 tools/*.webm
+
+# stall measurements and before/after clips (local only)
+dev/stall/
+dev/shots/

@@ -139,5 +139,35 @@ test("warmShaders: programy create() nagrane bez GL, jedna partia (dedupe) do wo
   await SW.warmShaders(["spread"], { now: true });
   assert.equal(posted.length, 1, "spread już rozgrzany");
   assert.equal(await SW.gpuMaxTextureSize(), 8192);
+  // nakładka szkicu (faza „intro”): jej program też idzie partią do workera (stall-audit 2026-12-04: ~90 ms linku w wątku głównym)
+  globalThis.ResizeObserver ??= class { observe() {} disconnect() {} };
+  const ok2 = await SW.warmShaders(["spread"], { intro: true, now: true });
+  assert.deepEqual(ok2, [true, true]);
+  assert.equal(posted.length, 3, "nowa partia tylko z nakładką szkicu (po zapytaniu o limit)");
+  assert.ok(posted[2].progs.length === 1 && posted[2].progs.some((p) => /uSketch/.test(p.fs) && /uTarget/.test(p.fs)), "program nakładki szkicu (uSketch, uTarget)");
+  // partia starsza niż STALE_MS: przy `now` powtarzana (rozgrzewki innych modułów wyrzucają programy z pamięci GPU); bez `now` nie
+  const realNow = performance.now.bind(performance);
+  performance.now = () => realNow() + 6000;
+  try {
+    await SW.warmShaders(["spread"], { intro: true });
+    assert.equal(posted.length, 3, "bez now: bez powtórki");
+    assert.deepEqual(await SW.warmShaders(["spread"], { intro: true, now: true }), [true, true]);
+    assert.equal(posted.length, 4, "z now: jedna powtórna partia");
+    assert.ok(posted[3].progs.some((p) => /uSketch/.test(p.fs)), "powtórka zawiera nakładkę szkicu");
+    await SW.warmShaders(["spread"], { intro: true, now: true });
+    assert.equal(posted.length, 4, "świeża partia nie jest powtarzana");
+  } finally { delete performance.now; }
   FakeWorker.onPost = null;
+});
+
+/* ---------------------------------------------------------------- moinen-glwarm (rozgrzewka w workerze) */
+test("moinen-glwarm: kopia w scripts/shared/glwarm zgodna z MANIFEST; worker rozgrzewki czeka na link przez linkDone biblioteki", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const tool = path.resolve(ROOT, "../../dev-shared/moinen-glwarm/sync.mjs");
+  assert.ok(fs.existsSync(tool), tool);
+  const r = spawnSync(process.execPath, [tool, "--check", ROOT], { encoding: "utf8" });
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  const src = fs.readFileSync(path.join(ROOT, "scripts/fx/shader-warm-worker.mjs"), "utf8");
+  assert.match(src, /import \{ linkDone \} from "\.\.\/shared\/glwarm\/link\.mjs"/);
+  assert.doesNotMatch(src, /COMPLETION_STATUS_KHR\)/, "bez własnej pętli odpytywania");
 });

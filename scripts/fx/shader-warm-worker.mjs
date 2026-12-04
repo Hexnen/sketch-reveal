@@ -1,10 +1,11 @@
 /* Wątek roboczy rozgrzewki shaderów (shader-warm.mjs): kompiluje i linkuje podane programy na własnym kontekście WebGL2
-   (OffscreenCanvas) z KHR_parallel_shader_compile, czeka na COMPLETION_STATUS_KHR bez blokowania i zwalnia kontekst. Wynik
+   (OffscreenCanvas) z KHR_parallel_shader_compile, czeka na koniec linkowania bez blokowania (linkDone ze wspólnej biblioteki
+   moinen-glwarm, scripts/shared/glwarm — ten sam odczyt COMPLETION_STATUS_KHR co w innych modułach) i zwalnia kontekst. Wynik
    trafia do wspólnej pamięci programów procesu GPU przeglądarki, więc późniejsze linkowanie tych samych źródeł w wątku
    głównym (create() efektu) jest trafieniem w pamięć, a tworzenie kontekstu i oczekiwanie na GPU nie dotyka wątku głównego.
    Wejście {id, progs: [{vs, fs, attribs: [[index, name]], tfv: [names, mode] | null}], maxMs}; wyjście {id, n, ok, ms} albo {id, error}.
    Wejście {id, limits: true} → {id, maxTex} (MAX_TEXTURE_SIZE bez tworzenia kontekstu WebGL w wątku głównym). */
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+import { linkDone } from "../shared/glwarm/link.mjs";
 
 self.onmessage = async (e) => {
   const { id, progs = [], maxMs = 30000, limits = false } = e.data ?? {};
@@ -28,10 +29,8 @@ self.onmessage = async (e) => {
       made.push(pr);
     }
     gl.flush();
-    while (performance.now() - t0 < maxMs && !gl.isContextLost()) {
-      if (made.every((pr) => gl.getProgramParameter(pr, ext.COMPLETION_STATUS_KHR))) break;
-      await sleep(50);
-    }
+    const live = () => performance.now() - t0 < maxMs;
+    await Promise.all(made.map((pr) => linkDone(gl, pr, live)));
     // wynik linkowania odebrany (ANGLE kończy link i zapisuje program w pamięci dopiero przy odczycie stanu)
     const ok = made.filter((pr) => gl.getProgramParameter(pr, gl.LINK_STATUS)).length;
     self.postMessage({ id, n: made.length, ok, ms: Math.round(performance.now() - t0) });

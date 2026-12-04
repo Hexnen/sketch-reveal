@@ -113,7 +113,7 @@ life.once("ready", () => {
     try {
       const cfgs = listPresets().filter((p) => p.config && p.kind !== "ticker" && p.kind !== "newspaper").map((p) => sanitizeConfig(p.config));
       for (const scene of game.scenes) { const r = resolveScene(scene); if (r) cfgs.push(r.config); }
-      warmShaders(cfgs.map((c) => c.effectId), { glow: cfgs.some((c) => c.glow?.enabled) }).catch(() => {});
+      warmShaders(cfgs.map((c) => c.effectId), { glow: cfgs.some((c) => c.glow?.enabled), intro: cfgs.some((c) => c.intro?.enabled) }).catch(() => {});
     } catch (e) { console.warn(`${MODULE_ID} | rozgrzewka shaderów`, e); }
   }, 3000);
 });

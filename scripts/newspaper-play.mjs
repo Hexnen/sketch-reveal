@@ -8,7 +8,7 @@
 import { MODULE_ID } from "./config.mjs";
 import {
   DEFAULT_NEWSPAPER, HOLD_MS, NEWSPAPER_DEFAULT_TEXT, NEWSPAPER_LIMITS, NEWSPAPER_SLOTS, SHOT_CAP, cameraEase, clusterRects, coverView, createNewspaper,
-  detailSpots, newspaperText, photoCrop, prefersReducedMotion, prewarmNewspaper, REVEAL_ZOOM, revealCameraMs, sameRect, sanitizeNewspaper, shotFrame, usDate,
+  detailSpots, newspaperText, onCpuCanvases, photoCrop, prefersReducedMotion, prewarmNewspaper, REVEAL_ZOOM, revealCameraMs, sameRect, sanitizeNewspaper, shotFrame, usDate,
 } from "./fx/newspaper.mjs";
 import { awaitTransitionGo, prepareTransitionSync, sawSceneActivation, transitionReadyOnly } from "./play.mjs";
 import { clientPerf, getPreset, resolveNewspaper } from "./store.mjs";
@@ -83,7 +83,9 @@ export function captureView({ shots: shotStyle = null, safe = null } = {}) {
       if (canvas.root) canvas.root.visible = true;
       r.render(canvas.stage, { renderTexture: rt, clear: true });
     } finally { if (canvas.root) canvas.root.visible = rootVisible; }
-    const src = r.extract.canvas(rt);
+    // zdjęcie na płótnie w pamięci CPU (te same piksele — putImageData): raster półtonu strony i odbitek czyta je przez
+    // drawImage → getImageData, a z płótna na GPU to synchroniczny odczyt z procesu GPU (~30 ms, stall-audit 2026-12-04)
+    const src = onCpuCanvases(() => r.extract.canvas(rt));
     rt.destroy(true);
     if (opaque && src instanceof HTMLCanvasElement) return src;
     const out = document.createElement("canvas");

@@ -37,6 +37,8 @@ export interface AnalyzeExtra { weights?: DetectorWeights; dump?: boolean }
 
 export async function analyzeLights(src: RevealImageSource, w: number, h: number, opts: Partial<GlowDetectOptions> = {},
   extra: AnalyzeExtra = {}): Promise<GlowAnalysis> {
+  // odczyt pikseli we własnym zadaniu, nie w zadaniu setImage (pierwszy rysunek obrazu na płótnie CPU dekoduje go synchronicznie)
+  await new Promise<void>((r) => setTimeout(r, 0));
   const t0 = performance.now();
   const sc = Math.min(1, MAX_ANALYSIS_SIDE / Math.max(w, h));
   const aw = Math.max(1, Math.round(w * sc)), ah = Math.max(1, Math.round(h * sc));

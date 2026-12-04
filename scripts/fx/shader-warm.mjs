@@ -9,7 +9,11 @@
 import * as Core from "../../vendor/reveal-core.js";
 import { workerClient } from "./worker-client.mjs";
 
-const done = new Map(); // rodzaj → { p: Promise<boolean>, start() } (partia rozgrzewki, start idempotentny)
+const done = new Map(); // rodzaj → { p: Promise<boolean>, start(), at } (partia rozgrzewki, start idempotentny; at = koniec partii)
+/** Partia starsza niż tyle ms jest przy `now` powtarzana: pamięć programów GPU jest wspólna dla całej przeglądarki i ograniczona,
+ *  więc rozgrzewki innych modułów (np. moinen-maps: pogoda, ogień) potrafią wyrzucić z niej nasze programy (zmierzone 2026-12-04:
+ *  po rozgrzewce map link efektu znów 0,1–0,9 s w wątku głównym). Ponowna partia trafia w pamięć dysku/GPU i kosztuje niewiele. */
+const STALE_MS = 5000;
 /** Diagnostyka (harness): czasy i liczba programów na partię. */
 export const stats = [];
 
@@ -70,7 +74,7 @@ function recordingGl(canvas, progs) {
   });
 }
 
-/** Źródła programów, które create() rodzaju `kind` linkuje (bez żadnego wywołania GL). */
+/** Źródła programów, które create() rodzaju `kind` (efekt, "glow" albo "intro" — nakładka szkicu) linkuje (bez żadnego wywołania GL). */
 function recordPrograms(kind) {
   const progs = [];
   const c = document.createElement("canvas");
@@ -79,7 +83,7 @@ function recordPrograms(kind) {
   c.getContext = (type) => (type === "webgl2" ? (gl ??= recordingGl(c, progs)) : null);
   let inst = null;
   try {
-    inst = kind === "glow" ? Core.createGlow(c, {}) : Core.getEffect(kind).create(c);
+    inst = kind === "glow" ? Core.createGlow(c, {}) : kind === "intro" ? Core.createSketchIntro(c) : Core.getEffect(kind).create(c);
   } catch { /* rozgrzewka częściowa: to, co zdążyło się zlinkować, i tak się przyda */ }
   try { inst?.dispose?.(); } catch { /* */ }
   return progs;
@@ -116,21 +120,24 @@ export function gpuMaxTextureSize() {
 const idleTask = (fn) => (globalThis.requestIdleCallback ? requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 200));
 
 /**
- * Rozgrzej programy efektów `effectIds` (i rozbłysku, gdy `glow`) — w tle: nagranie w czasie bezczynności, kompilacja w
+ * Rozgrzej programy efektów `effectIds` (i rozbłysku, gdy `glow`; nakładki szkicu, gdy `intro`) — w tle: nagranie w czasie bezczynności, kompilacja w
  * wątku roboczym; rodzaje z jednego wywołania idą jedną partią. Bezpieczne do wołania wielokrotnie (każdy rodzaj raz na
- * sesję; trwająca rozgrzewka rodzaju jest współdzielona). `now` — partia (także czekająca już na bezczynność) startuje w
+ * sesję; trwająca rozgrzewka rodzaju jest współdzielona; z `now` partia starsza niż STALE_MS jest powtarzana). `now` — partia (także czekająca już na bezczynność) startuje w
  * następnym zadaniu (odtwarzacz czeka na nią przed budową warstw). Obietnica: true = programy w pamięci GPU.
  */
-export function warmShaders(effectIds = [], { glow = false, now = false } = {}) {
+export function warmShaders(effectIds = [], { glow = false, intro = false, now = false } = {}) {
   const kinds = [...new Set(effectIds.filter((id) => { try { return !!Core.getEffect(id); } catch { return false; } }))];
   if (glow) kinds.push("glow");
-  const fresh = kinds.filter((k) => !done.has(k));
+  if (intro) kinds.push("intro");
+  const stale = (d) => now && d.at > 0 && performance.now() - d.at > STALE_MS;
+  const fresh = kinds.filter((k) => !done.has(k) || stale(done.get(k)));
   if (fresh.length) {
     let started = false, resolve;
-    const p = new Promise((r) => { resolve = r; });
-    const start = () => { if (started) return; started = true; warmBatch(fresh).then(resolve, () => resolve(false)); };
-    if (now) setTimeout(start, 0); else idleTask(start);
-    for (const k of fresh) done.set(k, { p, start });
+    const entry = { p: new Promise((r) => { resolve = r; }), start: () => {}, at: 0 };
+    const end = (ok) => { entry.at = performance.now(); resolve(ok); };
+    entry.start = () => { if (started) return; started = true; warmBatch(fresh).then(end, () => end(false)); };
+    if (now) setTimeout(entry.start, 0); else idleTask(entry.start);
+    for (const k of fresh) done.set(k, entry);
   }
   if (now) for (const k of kinds) setTimeout(done.get(k).start, 0);
   return Promise.all(kinds.map((k) => done.get(k).p));

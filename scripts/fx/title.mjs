@@ -427,7 +427,8 @@ export function createTitle({ host, opts, lite = false }) {
 
   function build() {
     teardown();
-    if (!o.text.trim()) return;
+    // wyłączony napis: bez DOM (dawniej budowany z domyślnym tekstem i mierzony — wymuszony układ strony, do 0,3 s na starcie przejścia)
+    if (!o.enabled || !o.text.trim()) return;
     const s = STYLES[o.style];
     const P = isLite ? "rvtl-" : "rvt-";
     const ex = o.exit;
@@ -684,7 +685,7 @@ export function createTitle({ host, opts, lite = false }) {
   function setOpts(next) {
     if (disposed) return;
     const n = sanitizeTitle(next);
-    const rebuild = !root || ["text", "subtitle", "style", "place", "exit", "hold", "stay", "shade", "scale"].some((k) => n[k] !== o[k]);
+    const rebuild = !root || ["enabled", "text", "subtitle", "style", "place", "exit", "hold", "stay", "shade", "scale"].some((k) => n[k] !== o[k]);
     o = n;
     if (rebuild) build();
     shown = false; lastT = null;

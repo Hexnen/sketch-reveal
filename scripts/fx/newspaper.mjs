@@ -22,4 +22,4 @@ export { NEWSPAPER_LIMITS, NEWSPAPER_TEXT_KEYS, NEWSPAPER_STYLES, NEWSPAPER_SLOT
 export { photoCrop, sameRect, coverView, SHOT_CAP, SHOT_SLOTS, clusterRects, fitFrame, shotFrame, focusCrop, detailSpots, assignShots } from "./newspaper-shots.mjs";
 export { paintPage } from "./newspaper-paint-classic.mjs";
 export { paintModern } from "./newspaper-paint-modern.mjs";
-export { prefersReducedMotion, ensurePaperFont, prewarmNewspaper, createNewspaper } from "./newspaper-anim.mjs";
+export { prefersReducedMotion, ensurePaperFont, prewarmNewspaper, createNewspaper, onCpuCanvases } from "./newspaper-anim.mjs";

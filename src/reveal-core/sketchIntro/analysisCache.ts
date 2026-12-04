@@ -46,6 +46,9 @@ async function analyze(src: RevealImageSource, w: number, h: number, isCancelled
   let ink: Uint8Array, key: string;
   if (known) { ink = known.ink.slice(); key = known.key; }
   else {
+    // odczyt tuszu we własnym zadaniu, nie w zadaniu setSketch (pierwszy rysunek obrazu na płótnie CPU dekoduje go synchronicznie)
+    await new Promise<void>((r) => setTimeout(r, 0));
+    if (isCancelled()) throw new Cancelled();
     const c = document.createElement("canvas");
     c.width = aw; c.height = ah;
     const g = c.getContext("2d", { willReadFrequently: true });

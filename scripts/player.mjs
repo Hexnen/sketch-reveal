@@ -12,6 +12,7 @@ import {
 import { createResidue, sceneIsolation } from "./fx/residue.mjs";
 import { gpuMaxTextureSize, warmShaders } from "./fx/shader-warm.mjs";
 import { createTitle } from "./fx/title.mjs";
+import { workerClient } from "./fx/worker-client.mjs";
 
 /** Teksty znaczników FPS / auto-jakości z lang (poza Foundry, np. w harnessach: domyślne z perf.mjs). */
 function perfBadgeStrings() {
@@ -129,6 +130,22 @@ function picOf(img, up) {
   return { src: img, up };
 }
 
+/* <img> z pliku BMP tych samych pikseli (fx/bmp-worker.mjs), tylko dla obrazów z bliźniakiem (bitmapSafe: dekodowanie
+   ImageBitmap = dekodowanie <img>). Rysunki na płótnach CPU z takiego <img> dają bajt w bajt to samo co z <img> oryginału
+   (każda skala — zmierzone 2026-12-04; na płótnie GPU <img> WebP szedł przez dekodowanie YUV na GPU: różnice ≤ 2/255 na części
+   pikseli, teraz te same piksele co tekstury efektów), a pierwszy rysunek na płótnie CPU (analizy rozbłysku, nakładki szkicu, efektów) nie dekoduje
+   WebP/PNG synchronicznie w wątku głównym (~70–100 ms przy 2752 px), tylko kopiuje piksele (~20 ms). Bez workera albo przy
+   błędzie zostaje <img> oryginału (jak dawniej). */
+const bmpWorker = workerClient(new URL("./fx/bmp-worker.mjs", import.meta.url), { idleMs: 30_000, needs: ["OffscreenCanvas", "createImageBitmap"] });
+async function bmpImage(blob, owned) {
+  if (!bmpWorker.available) return null;
+  let b = null;
+  try { b = await createImageBitmap(blob, BMP_OPTS); } catch { return null; }
+  const r = await bmpWorker.call({ bmp: b }, [b], 30_000);
+  if (!r.blob) return null;
+  try { return await loadImage(owned.url(r.blob)); } catch { return null; }
+}
+
 async function loadPic(url, owned) {
   url = samplePath(url); // stara ścieżka PNG wbudowanego przykładu → WebP (rozgrzewka trzyma ten sam klucz)
   let blob = null;
@@ -137,7 +154,7 @@ async function loadPic(url, owned) {
   const u = owned.url(blob);
   const safe = await bitmapSafe(blob);
   const [img, up] = await Promise.all([
-    loadImage(u),
+    safe ? bmpImage(blob, owned).then((i) => i ?? loadImage(u)) : loadImage(u),
     safe ? createImageBitmap(blob, BMP_OPTS).then((b) => owned.bmp(b), () => null) : null,
   ]);
   Core.setImageContentId(img, blob);
@@ -175,7 +192,8 @@ async function canvasToImage(c, owned) {
 async function blankImage(w, h, owned) {
   const c = document.createElement("canvas");
   c.width = w; c.height = h;
-  const g = c.getContext("2d");
+  // płótno CPU (willReadFrequently): ImageBitmap z płótna GPU czekał synchronicznie na GPU (~25 ms przy 2752 px, stall-audit 2026-12-04)
+  const g = c.getContext("2d", { willReadFrequently: true });
   g.fillStyle = "#fff"; g.fillRect(0, 0, w, h);
   try { const b = owned.bmp(await createImageBitmap(c, { premultiplyAlpha: "none" })); c.width = 0; c.height = 0; return b; } catch { /* */ }
   return canvasToImage(c, owned);
@@ -282,10 +300,10 @@ export class RevealPlayer {
     this.cameraCtl = createCamera({ el: this.cam, camera: this.camera, total: this.total, aspect: this.aspect });
 
     this._ph("title-camera-ready");
-    // programy efektu (i rozbłysku) skompilowane poza wątkiem głównym, zanim create() je zlinkuje: wtedy link to trafienie w
+    // programy efektu (rozbłysku, nakładki szkicu) skompilowane poza wątkiem głównym, zanim create() je zlinkuje: wtedy link to trafienie w
     // pamięć programów GPU, a nie ~0,1–1 s synchronicznego czekania (pierwszy splash przed końcem rozgrzewki z `ready`).
     // Za zasłoną/barierą; po WARM_WAIT_MS budowa idzie dalej jak dawniej.
-    await Promise.race([warmShaders([cfg.effectId], { glow: this.glowSec > 0, now: true }), new Promise((r) => setTimeout(r, WARM_WAIT_MS))]);
+    await Promise.race([warmShaders([cfg.effectId], { glow: this.glowSec > 0, intro: this.sec > 0, now: true }), new Promise((r) => setTimeout(r, WARM_WAIT_MS))]);
     if (this.disposed) return;
     await this._buildLayers(await this._side_for(this.perf));
     this._ph("layers-ready");
@@ -401,6 +419,8 @@ export class RevealPlayer {
     host.append(this.effectCanvas);
     this.effectCanvas.width = pw; this.effectCanvas.height = ph;
     this.effect = Core.getEffect(cfg.effectId).create(this.effectCanvas);
+    await step(); // kontekst i programy efektu osobno od uploadu obrazów (stall-audit 2026-12-04: razem 52–87 ms jednego zadania)
+    if (stale()) return;
     const effSketch = this.overlap ? await blankImage(pw, ph, this._owned) : sketch;
     if (stale()) return; // warstwy tej przebudowy sprzątnie nowsza (albo dispose)
     this.effect.setImages(effSketch, painted);
@@ -408,7 +428,10 @@ export class RevealPlayer {
     this._ph("effect-created");
     // szew nakładki z klatką p=0 efektu: odczyt w tym samym zadaniu co setImages (jak dawniej) — późniejsze przerwy (F5)
     // nie mogą zmienić klatki, którą czyta (asynchroniczny preprocessing efektu biegnie dalej między zadaniami)
-    const seam = cfg.intro.enabled && this.sec > 0 && !this.overlap ? this._seamPixels(pw, ph) : null;
+    // pierwsza budowa: odczyt przez bufor GPU (polecenie odczytu w tym zadaniu, piksele po sygnale fence — bez czekania na GPU
+    // w wątku głównym); przebudowa w trakcie odtwarzania — jak dawniej, w jednym zadaniu
+    const wantSeam = cfg.intro.enabled && this.sec > 0 && !this.overlap;
+    const seamP = wantSeam ? (this._built ? Promise.resolve(this._seamPixels(pw, ph)) : this._seamPixelsAsync(pw, ph)) : null;
     const eff = this.effect; // pokrycie należy do efektu TEGO kompletu (pole `effect` dostanie nowszy przy przebudowie)
     this.coverage = createCoverageProvider(() => eff, cfg.effectId);
     await step();
@@ -444,7 +467,13 @@ export class RevealPlayer {
         try { it?.dispose?.(); } catch { /* */ }
         this._introFailedWith(e, sketch, painted);
       }
-      if (this.intro && seam) { try { this.intro.setTarget?.(seam, pw, ph); } catch { /* bez szwu nakładka kończy na szkicu */ } }
+      const seam = seamP ? await seamP : null;
+      if (stale()) return;
+      if (this.intro && seam) {
+        await step(); // cel szwu (upload + odcień papieru) osobno od tworzenia nakładki
+        if (stale()) return;
+        try { this.intro.setTarget?.(seam, pw, ph); } catch { /* bez szwu nakładka kończy na szkicu */ }
+      }
     }
     this._isolate();
     // gotowość asynchronicznych warstw (efekty z preprocessingiem, wektoryzacja szkicu, analiza świateł)
@@ -494,6 +523,55 @@ export class RevealPlayer {
       for (let i = 0; i < d.length; i += 4) if (d[i] | d[i + 1] | d[i + 2]) return d;
     } catch { /* */ }
     return null;
+  }
+
+  /**
+   * Jak _seamPixels, ale bez synchronicznego odczytu z GPU (drawImage płótna WebGL + getImageData: 60–140 ms jednego zadania
+   * przy zajętym GPU, stall-audit 2026-12-04): klatka p=0 renderowana i kopiowana do bufora (PIXEL_PACK_BUFFER) w TYM zadaniu,
+   * piksele odbierane po sygnale fence. Kontekst efektu bez alfy (alpha: false) i rozmiar 1:1 → te same bajty co dawna droga
+   * (sprawdzone w pomiarze). Inne warunki albo błąd → dawna droga.
+   */
+  async _seamPixelsAsync(w, h) {
+    let gl = null;
+    try { gl = this.effectCanvas.getContext("webgl2"); } catch { /* */ }
+    if (!gl?.fenceSync || gl.isContextLost() || gl.getContextAttributes()?.alpha !== false
+      || gl.drawingBufferWidth !== w || gl.drawingBufferHeight !== h) return this._seamPixels(w, h);
+    let buf = null, sync = null;
+    const free = () => { try { if (sync) gl.deleteSync(sync); if (buf) gl.deleteBuffer(buf); } catch { /* */ } sync = buf = null; };
+    try {
+      this.effect.setProgress(0); this.effect.render();
+      const fb = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING), pack = gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING);
+      const align = gl.getParameter(gl.PACK_ALIGNMENT);
+      buf = gl.createBuffer();
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buf);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, w * h * 4, gl.STREAM_READ);
+      gl.pixelStorei(gl.PACK_ALIGNMENT, 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+      gl.pixelStorei(gl.PACK_ALIGNMENT, align);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fb);
+      sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+    } catch { free(); return this._seamPixels(w, h); }
+    try {
+      for (const t0 = performance.now(); ;) {
+        await new Promise((r) => setTimeout(r, 8));
+        if (this.disposed || gl.isContextLost()) { free(); return null; }
+        const st = gl.clientWaitSync(sync, 0, 0);
+        if (st === gl.ALREADY_SIGNALED || st === gl.CONDITION_SATISFIED) break;
+        if (st === gl.WAIT_FAILED || performance.now() - t0 > 10_000) { free(); return null; }
+      }
+      const raw = new Uint8Array(w * h * 4), out = new Uint8ClampedArray(w * h * 4), row = w * 4;
+      const pack = gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buf);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, raw);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack);
+      free();
+      for (let y = 0; y < h; y++) out.set(raw.subarray((h - 1 - y) * row, (h - y) * row), y * row); // GL: wiersze od dołu
+      for (let i = 0; i < out.length; i += 4) if (out[i] | out[i + 1] | out[i + 2]) return out;
+      return null;
+    } catch { free(); return null; }
   }
 
   /* ---- ustawienia wydajności w trakcie (auto-jakość) */

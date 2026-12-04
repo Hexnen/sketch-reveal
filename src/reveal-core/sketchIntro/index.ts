@@ -17,6 +17,7 @@ import {
 } from "./params";
 import { collectPens, PEN_STRIDE } from "./pens";
 import { createIntroRenderer, MAX_PENS, type IntroRenderer } from "./render";
+import { uploadSource } from "../imageTwin";
 import { buildSchedule, type Schedule } from "./schedule";
 import { workerField, workerStats } from "./worker";
 
@@ -138,17 +139,23 @@ export function createSketchIntro(canvas: HTMLCanvasElement): SketchIntro {
   const uploadSketch = () => {
     if (!rd || !src) return;
     const s = src;
-    const make = () => {
+    // cpu: płótno w pamięci CPU (willReadFrequently) — dla pikseli 1:1 (rysunek bez skalowania = te same bajty), bez
+    // synchronicznego odczytu z GPU (getImageData płótna GPU: 30–60 ms przy zajętym GPU, stall-audit 2026-12-04)
+    const make = (cpu = false) => {
       const off = document.createElement("canvas");
       off.width = tw; off.height = th;
-      const g = off.getContext("2d", { willReadFrequently: false });
+      const g = off.getContext("2d", { willReadFrequently: cpu });
       if (!g) throw new Error("Brak kontekstu 2D");
       g.fillStyle = "#fff"; g.fillRect(0, 0, tw, th);
       g.drawImage(s, 0, 0, tw, th);
       return { off, g };
     };
-    // płótno uploadu nie jest trzymane; piksele (szew/fallback 2D) — z nowej kopii, raz na setSketch
-    rd.setSketch(make().off, tw, th, () => (srcPx ??= make().g.getImageData(0, 0, tw, th).data));
+    // płótno uploadu nie jest trzymane; piksele (szew/fallback 2D) — z nowej kopii, raz na setSketch.
+    // Tekstura 1:1 z zarejestrowanym bliźniakiem (nieprzezroczysty obraz, imageTwin.ts): piksele dekodera, te same co tekstura
+    // szkicu efektu (szew bez różnicy), bez płótna 2D (rysunek <img> na płótnie GPU + upload płótna = ~90 ms jednego zadania
+    // przy 2752 px, stall-audit 2026-12-04; WebP rysowany na płótnie GPU dawał przez dekodowanie YUV na GPU różnice ≤ 2/255).
+    const twin = tw === w && th === h ? uploadSource(s) : s;
+    rd.setSketch(twin !== s ? (twin as TexImageSource) : make().off, tw, th, () => (srcPx ??= make(tw === w && th === h).g.getImageData(0, 0, tw, th).data));
   };
   /** Leniwe odtworzenie renderera po release(): te same dane (szkic, pole, cel) → te same bajty. */
   const pushPaper = () => rd?.setPaper(params, tw > 0 ? w / tw : 1);

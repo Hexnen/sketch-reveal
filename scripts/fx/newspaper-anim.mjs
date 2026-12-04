@@ -26,7 +26,7 @@ export async function ensurePaperFont(family, timeoutMs = 1500) {
 const fontOk = new Set();
 
 /** `fn()` (synchroniczne) z każdym nowym kontekstem 2D płótna w pamięci CPU (willReadFrequently) — tylko na czas wywołania. */
-function onCpuCanvases(fn) {
+export function onCpuCanvases(fn) {
   const P = HTMLCanvasElement.prototype, orig = P.getContext;
   P.getContext = function (type, opts) { return orig.call(this, type, type === "2d" ? { ...opts, willReadFrequently: true } : opts); };
   try { return fn(); } finally { P.getContext = orig; }
