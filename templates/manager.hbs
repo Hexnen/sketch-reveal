@@ -13,7 +13,11 @@
     <h3>{{localize "SKETCHREVEAL.Manager.Splashes"}}</h3>
     {{#each splashes as |p|}}
     <article class="sr-row" data-preset="{{p.id}}">
+      {{#if p.isPanorama}}
+      <div class="sr-thumb sr-thumb-pano" data-tooltip="SKETCHREVEAL.Manager.DragHint">{{#each p.layers as |src|}}<img src="{{src}}" loading="lazy" alt="">{{/each}}</div>
+      {{else}}
       <img class="sr-thumb" src="{{p.painted}}" loading="lazy" alt="" data-tooltip="SKETCHREVEAL.Manager.DragHint">
+      {{/if}}
       <div class="sr-info">
         <strong>{{p.name}}</strong>
         <span class="sr-meta">{{p.effectLabel}}{{#if p.builtin}} · {{localize "SKETCHREVEAL.Manager.Builtin"}}{{/if}}</span>
@@ -24,7 +28,7 @@
         <button type="button" class="icon fa-solid fa-users" data-action="playAll" data-tooltip="SKETCHREVEAL.Manager.PlayAll"></button>
         <button type="button" class="icon fa-solid fa-cloud-arrow-down" data-action="preloadAll" data-tooltip="SKETCHREVEAL.Manager.Preload"></button>
         <button type="button" class="icon fa-solid fa-pen-to-square" data-action="editPreset" data-tooltip="SKETCHREVEAL.Manager.Edit"></button>
-        <button type="button" class="icon fa-solid fa-film" data-action="exportWebm" data-tooltip="SKETCHREVEAL.Export.Button"></button>
+        {{#unless p.isPanorama}}<button type="button" class="icon fa-solid fa-film" data-action="exportWebm" data-tooltip="SKETCHREVEAL.Export.Button"></button>{{/unless}}
         <button type="button" class="icon fa-solid fa-file-export" data-action="exportPreset" data-tooltip="SKETCHREVEAL.Manager.Export"></button>
         <button type="button" class="icon fa-solid fa-copy" data-action="duplicatePreset" data-tooltip="SKETCHREVEAL.Manager.Duplicate"></button>
         {{#unless p.builtin}}<button type="button" class="icon fa-solid fa-trash" data-action="deletePreset" data-tooltip="SKETCHREVEAL.Manager.Delete"></button>{{/unless}}

@@ -126,3 +126,6 @@ export function readForm(form) {
   const data = new foundry.applications.ux.FormDataExtended(form).object;
   return foundry.utils.expandObject(data);
 }
+
+/* pomocnicze pola dla innych formularzy (panorama) — jedna kopia */
+export { group, slider, check, text, color, select };

@@ -1,6 +1,8 @@
 /* Nakładki odtwarzacza */
 .sketch-reveal-overlay { position: fixed; inset: 0; z-index: 10000; background: #000; opacity: 1; transition: opacity .35s ease; cursor: pointer; }
 .sketch-reveal-overlay.sr-leaving { opacity: 0; }
+/* panorama ma własne czarne tło i sama rozpływa się w scenę (wyjście „rozpłynięcie”) */
+.sketch-reveal-overlay.sr-splash.sr-panorama { background: transparent; }
 /* przejście sceny: pod interfejsem Foundry (z-index app/ui), nad płótnem */
 .sketch-reveal-overlay.sr-transition { z-index: 20; background: var(--sr-cover, #fff); transition: opacity var(--sr-fade, 1s) ease; }
 .sketch-reveal-overlay.sr-transition.sr-fading { opacity: 0; pointer-events: none; }
@@ -27,6 +29,9 @@
 /* podświetlenie z bieżącego koloru tekstu: działa w motywie jasnym i ciemnym (biała mgiełka znikała na jasnym tle) */
 .sketch-reveal .sr-row:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
 .sketch-reveal .sr-thumb { cursor: grab; width: 96px; height: 54px; object-fit: cover; border-radius: 4px; border: 1px solid var(--color-border-dark-4, #444); flex: none; }
+/* panorama: warstwy złożone jedna na drugiej, w kinowym kadrze z czarnymi paskami */
+.sketch-reveal .sr-thumb-pano { position: relative; overflow: hidden; background: #000; }
+.sketch-reveal .sr-thumb-pano > img { position: absolute; left: 0; top: 7px; width: 100%; height: 40px; object-fit: cover; pointer-events: none; }
 .sketch-reveal .sr-info { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .sketch-reveal .sr-info strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sketch-reveal .sr-meta { font-size: .75rem; opacity: .65; }
@@ -207,3 +212,8 @@
 .sr-keys .form-fields { flex-wrap: nowrap; }
 .sr-keys .form-fields input[type="password"], .sr-keys .form-fields input[type="text"] { flex: 1 1 auto; min-width: 0; font-family: var(--font-monospace, monospace); }
 .sr-keys .sr-keys-reveal { flex: 0 0 2rem; width: 2rem; height: var(--input-height, 2rem); padding: 0; }
+/* edytor panoramy: wiersz warstwy = obraz + przyciski w jednej linii, warstwy oddzielone */
+.sketch-reveal .sr-pano-layer { border-top: 1px solid var(--color-border-dark-4, #444); padding-top: .35rem; margin-top: .35rem; }
+.sketch-reveal .sr-pano-layer .form-group:first-child .form-fields { display: flex; flex-wrap: nowrap; gap: .25rem; align-items: center; }
+.sketch-reveal .sr-pano-layer .form-fields > file-picker { flex: 1; min-width: 0; }
+.sketch-reveal .sr-pano-layer .form-fields > button.icon { flex: none; width: 2rem; }

@@ -5,6 +5,8 @@
    aktywnych (albo na limit czasu) → "go" (wszyscy startują razem). */
 import { MODULE_ID, sanitizeConfig } from "./config.mjs";
 import { RevealPlayer, fetchImageBlob } from "./player.mjs";
+import { PanoramaPlayer } from "./panorama-play.mjs";
+import { sanitizePanorama } from "./fx/panorama-config.mjs";
 import { clientPerf } from "./store.mjs";
 import { canSkipOverlay } from "./sync.mjs";
 import { sleep, READY_TIMEOUT_MS, syncClock, reportTransitionReady, transitionStart } from "./splash-sync.mjs";
@@ -46,10 +48,12 @@ export async function preloadImages(urls) {
  * Przygotuj splash za zasłoną (czarna nakładka ze wskaźnikiem ładowania). `start()` rusza odtwarzanie, gdy
  * przygotowanie skończone; `ready` → true/false (false = błąd, nakładka sama się zamyka).
  */
-export function stageSplash({ sketchUrl, paintedUrl, config, hints = null, hintsStrict = false }, onPhase = null) {
+export function stageSplash({ sketchUrl, paintedUrl, config, hints = null, hintsStrict = false, panorama = null }, onPhase = null) {
   closeSplash();
-  const cfg = sanitizeConfig(config);
-  const overlay = makeOverlay("sr-splash sr-loading");
+  // panorama: własna oś (wejście, napis, wyjście) — po końcu nakładka zamyka się sama; reszta splasha (bariera, pominięcie) ta sama
+  const pano = panorama ? sanitizePanorama(panorama) : null;
+  const cfg = pano ? { holdSec: 0, playerSkip: pano.playerSkip } : sanitizeConfig(config);
+  const overlay = makeOverlay(`sr-splash sr-loading${pano ? " sr-panorama" : ""}`);
   const stage = document.createElement("div");
   stage.className = "sr-stage";
   const hint = document.createElement("span");
@@ -66,7 +70,8 @@ export function stageSplash({ sketchUrl, paintedUrl, config, hints = null, hints
   spin.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> ${game.i18n.localize("SKETCHREVEAL.Overlay.Loading")}`;
   overlay.append(stage, hint);
   if (game.user.isGM) overlay.append(spin); // znaczek „Przygotowywanie…” tylko dla GM (gracze bez żadnych wskaźników)
-  const player = new RevealPlayer({ container: stage, sketchUrl, paintedUrl, config: cfg, fit: "contain", perf: clientPerf(), hints, hintsStrict, onPhase });
+  const player = pano ? new PanoramaPlayer({ container: stage, data: pano, perf: clientPerf(), onPhase })
+    : new RevealPlayer({ container: stage, sketchUrl, paintedUrl, config: cfg, fit: "contain", perf: clientPerf(), hints, hintsStrict, onPhase });
   let closed = false, started = false;
   const s = { overlay, player, close: null, start: null, ready: null, isStarted: () => started };
   const close = async () => {
@@ -99,6 +104,7 @@ export function stageSplash({ sketchUrl, paintedUrl, config, hints = null, hints
     overlay.classList.add("sr-ready");
     await player.play();
     if (closed) return;
+    if (pano) { await close(); return; }
     if (cfg.holdSec > 0) { await sleep(cfg.holdSec * 1000); if (!closed) await close(); }
   };
   currentSplash = s;

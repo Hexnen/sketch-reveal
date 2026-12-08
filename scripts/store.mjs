@@ -4,6 +4,8 @@ import { MODULE_ID, defaultConfig, deepMerge, samplePath, sanitizeConfig } from 
 import { sanitizeTicker } from "./fx/ticker.mjs";
 import { applyNewspaperOverride, sanitizeNewspaper } from "./fx/newspaper.mjs";
 import { activeGM, getSetting } from "./sync.mjs";
+import { sanitizePanorama } from "./fx/panorama-config.mjs";
+import { panoramaSamples } from "./fx/panorama-samples.mjs";
 
 const SAMPLES = `modules/${MODULE_ID}/samples`;
 
@@ -30,12 +32,16 @@ export const BUILTIN_PRESETS = [
     newspaper: sanitizeNewspaper({ style: "classic", spinSec: 2.4, turns: 3, direction: "cw" }) },
   { id: "builtin-tabloid", name: "Wirujący tabloid (przykład)", kind: "newspaper", builtin: true, sketch: "", painted: "",
     newspaper: sanitizeNewspaper({ style: "modern", accent: "#d0121b", spinSec: 2.2, turns: 3, direction: "ccw" }) },
+  // panoramy: kinowe splashe z warstw z paralaksą (fx/panorama-samples.mjs)
+  ...panoramaSamples(SAMPLES).map((p) => ({ ...p, kind: "panorama", builtin: true, sketch: "", painted: "", panorama: sanitizePanorama(p.panorama) })),
 ];
 
-export const PRESET_KINDS = ["splash", "transition", "ticker", "newspaper"];
+export const PRESET_KINDS = ["splash", "transition", "ticker", "newspaper", "panorama"];
 export const isTicker = (p) => p?.kind === "ticker";
 /** Gazeta: przejście sceny bez obrazów (zrzut widoku gracza), własna konfiguracja w `newspaper`. */
 export const isNewspaper = (p) => p?.kind === "newspaper";
+/** Panorama: splash z warstw z paralaksą (bez szkicu i efektu koloru), własna konfiguracja w `panorama`. */
+export const isPanorama = (p) => p?.kind === "panorama";
 
 export function registerStore() {
   // onChange (u wszystkich klientów): pasek na antenie i otwarte okna odświeżają się po zapisie presetu
@@ -72,6 +78,7 @@ export function getPreset(id) {
 
 /** Ładunek dla odtwarzacza z presetu (obrazy + konfiguracja + podpowiedzi AI). */
 export function presetPayload(preset, config = preset.config) {
+  if (isPanorama(preset)) return { panorama: sanitizePanorama(preset.panorama), name: preset.name };
   return { sketchUrl: preset.sketch, paintedUrl: preset.painted, config: sanitizeConfig(config), name: preset.name,
     hints: preset.hints?.length ? preset.hints : null, hintsStrict: !!preset.hintsStrict };
 }
@@ -102,12 +109,14 @@ export function validHints(arr) {
 /** Rekord presetu z surowych danych i ustalonego już id (deterministyczne: każda strona pisarza zbuduje to samo). */
 function buildPresetRecord(p, id) {
   const kind = PRESET_KINDS.includes(p.kind) ? p.kind : "splash";
-  const name = str(p.name, 120).trim() || (kind === "ticker" ? "News" : kind === "newspaper" ? "Newspaper" : "Reveal");
+  const name = str(p.name, 120).trim() || (kind === "ticker" ? "News" : kind === "newspaper" ? "Newspaper" : kind === "panorama" ? "Panorama" : "Reveal");
   // pasek wiadomości i gazeta nie mają obrazów ani efektu — tylko własną konfigurację
   return kind === "ticker"
     ? { id, name, kind, sketch: "", painted: "", ticker: sanitizeTicker(p.ticker) }
     : kind === "newspaper"
     ? { id, name, kind, sketch: "", painted: "", newspaper: sanitizeNewspaper(p.newspaper) }
+    : kind === "panorama"
+    ? { id, name, kind, sketch: "", painted: "", panorama: sanitizePanorama(p.panorama) }
     : { id, name, kind, sketch: samplePath(str(p.sketch)), painted: samplePath(str(p.painted)), config: sanitizeConfig(p.config),
       // podpowiedzi świateł z AI (wykrywa GM w edytorze, gracze tylko je czytają)
       hints: validHints(p.hints), hintsStrict: !!p.hintsStrict };
@@ -247,7 +256,7 @@ export function resolveScene(scene) {
 export function resolveSceneWith(scene, f) {
   if (!f?.presetId) return null;
   const preset = getPreset(f.presetId);
-  if (!preset || isTicker(preset) || isNewspaper(preset)) return null;
+  if (!preset || isTicker(preset) || isNewspaper(preset) || isPanorama(preset)) return null;
   // flaga sceny może trzymać starą ścieżkę PNG wbudowanego przykładu (samplePath → WebP)
   const sketchUrl = samplePath(f.sketch) || preset.sketch;
   const paintedUrl = samplePath(f.painted) || preset.painted || sceneBackground(scene);

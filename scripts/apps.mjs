@@ -7,12 +7,14 @@ import { applyShowIf, configFormHtml, readForm } from "./form.mjs";
 import { broadcastClose, playSplash, preloadForAll, showSplashToAll } from "./play.mjs";
 import { detectLightHints } from "./fx/ai-hints.mjs";
 import { openKeys } from "./keys-app.mjs";
-import { BUILTIN_PRESETS, deletePreset, getPreset, isNewspaper, isTicker, listPresets, presetPayload, sceneBackground, sceneFlags, savePreset } from "./store.mjs";
+import { BUILTIN_PRESETS, deletePreset, getPreset, isNewspaper, isPanorama, isTicker, listPresets, presetPayload, sceneBackground, sceneFlags, savePreset } from "./store.mjs";
 import { DEFAULT_TICKER, inkOn, sanitizeTicker } from "./fx/ticker.mjs";
 import { bindTickerItems, readTickerForm, tickerFormHtml } from "./ticker-form.mjs";
 import { onAirPresetId, previewTicker, startTicker, stopTicker, toggleTicker } from "./ticker-play.mjs";
 import { DEFAULT_NEWSPAPER, sanitizeNewspaper } from "./fx/newspaper.mjs";
 import { bindNewspaperForm, newspaperFormHtml, previewNewspaper } from "./newspaper-play.mjs";
+import { bindPanoramaForm, panoramaFormHtml, readPanoramaForm } from "./panorama-form.mjs";
+import { DEFAULT_PANORAMA, panoramaUrls, sanitizePanorama } from "./fx/panorama-config.mjs";
 import { EFFECTS, GLOW_DETECT_DEFAULTS } from "../vendor/reveal-core.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
@@ -38,17 +40,28 @@ export function showPresetToAll(presetId) {
  * Kwadratowa ikona makra (kadrowanie „cover” ze środka obrazu): pasek makr ma kwadratowe sloty, a obraz 16:9 byłby w nich
  * ściśnięty. Zapis do worlds/<świat>/sketch-reveal/<preset>.webp; przy błędzie (brak uprawnień do plików) → null.
  */
-async function makeSquareIcon(presetId, paintedUrl, size = 256) {
+async function makeSquareIcon(presetId, painted, size = 256) {
   try {
-    const img = new Image();
-    img.crossOrigin = "anonymous"; img.src = samplePath(paintedUrl);
-    await img.decode();
+    // panorama: warstwy złożone jedna na drugiej (duszki w swoich prostokątach kadru), reszta: jeden obraz
+    const layers = Array.isArray(painted) ? painted : [{ src: painted }];
+    const imgs = await Promise.all(layers.map(async (l) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous"; img.src = samplePath(l.src);
+      await img.decode();
+      return img;
+    }));
     const c = document.createElement("canvas");
     c.width = c.height = size;
-    const k = Math.max(size / img.naturalWidth, size / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k;
+    const ref = imgs[Math.max(0, layers.findIndex((l) => !l.w))];
+    const k = Math.max(size / ref.naturalWidth, size / ref.naturalHeight), w = ref.naturalWidth * k, h = ref.naturalHeight * k;
+    const x0 = (size - w) / 2, y0 = (size - h) / 2;
     const g = c.getContext("2d");
     g.imageSmoothingQuality = "high";
-    g.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+    imgs.forEach((img, i) => {
+      const l = layers[i];
+      if (l.w) g.drawImage(img, x0 + (w * l.x) / 100, y0 + (h * l.y) / 100, (w * l.w) / 100, l.h ? (h * l.h) / 100 : (w * l.w * img.naturalHeight) / img.naturalWidth / 100);
+      else g.drawImage(img, x0, y0, w, h);
+    });
     const blob = await new Promise((res) => c.toBlob(res, "image/webp", 0.88));
     if (!blob) return null;
     const FP = foundry.applications.apps.FilePicker.implementation;
@@ -115,6 +128,7 @@ export async function createPresetMacro(presetId, slot) {
   let macro = game.macros.find((m) => m.getFlag(MODULE_ID, "presetId") === presetId);
   const icon = isTicker(p)
     ? (await makeTickerIcon(presetId, sanitizeTicker(p.ticker).accent, sanitizeTicker(p.ticker).look)) ?? "icons/svg/sound.svg"
+    : isPanorama(p) ? (await makeSquareIcon(presetId, sanitizePanorama(p.panorama).layers)) ?? "icons/svg/clapperboard.svg"
     : (await makeSquareIcon(presetId, p.painted)) ?? (p.painted || "icons/svg/clapperboard.svg");
   if (macro && macro.img !== icon) await macro.update({ img: icon }); // stare makra z rozciągniętym obrazem dostają kwadratową ikonę
   if (!macro) {
@@ -166,6 +180,7 @@ export class RevealEditor extends HandlebarsApplicationMixin(ApplicationV2) {
       this.presetId = p.id ?? null;
       this.ticker = sanitizeTicker(p.ticker ?? DEFAULT_TICKER);
       this.newspaper = sanitizeNewspaper(p.newspaper ?? DEFAULT_NEWSPAPER);
+      this.panorama = foundry.utils.deepClone(p.panorama ?? DEFAULT_PANORAMA); // szkic: puste wiersze warstw zostają do zapisu
       this.hints = p.hints ?? []; this.hintsStrict = !!p.hintsStrict;
       this.cfg = sanitizeConfig(p.config);
       this.meta = { name: p.name, kind: p.kind, sketch: p.sketch, painted: p.painted };
@@ -178,19 +193,21 @@ export class RevealEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
   get isTicker() { return !this.scene && this.meta.kind === "ticker"; }
   get isNewspaper() { return !this.scene && this.meta.kind === "newspaper"; }
+  get isPanorama() { return !this.scene && this.meta.kind === "panorama"; }
 
   async _prepareContext() {
-    const ticker = this.isTicker, paper = this.isNewspaper;
-    const noImages = ticker || paper;
+    const ticker = this.isTicker, paper = this.isNewspaper, pano = this.isPanorama;
+    const noImages = ticker || paper || pano;
     return {
       sceneMode: !!this.scene,
       isTicker: ticker,
       noImages,
       meta: this.meta,
-      kinds: ["splash", "transition", "newspaper", "ticker"].map((value) => ({ value, label: T(`Kind.${value}`) })),
+      kinds: ["splash", "panorama", "transition", "newspaper", "ticker"].map((value) => ({ value, label: T(`Kind.${value}`) })),
       // pasek wiadomości i gazeta nie mają obrazów ani efektu — własne formularze
       configHtml: ticker ? tickerFormHtml(this.ticker, { onAir: !!this.presetId && onAirPresetId() === this.presetId })
         : paper ? newspaperFormHtml(this.newspaper)
+        : pano ? panoramaFormHtml(this.panorama)
         : configFormHtml(this.cfg, this.scene ? "" : this._aiHtml()),
       saveLabel: T("Editor.Save"),
       canOptimize: !noImages && !this.scene && !!optimizerApi(), // przycisk tylko gdy działa moduł Media Optimizer (Local)
@@ -239,10 +256,13 @@ export class RevealEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     // sekcję paska czytamy wtedy, gdy JEST w DOM (rodzaj w polu mógł się właśnie zmienić)
     const tickerShown = !!form.querySelector('[data-sr="items"]');
     const paperShown = !!form.querySelector('[data-sr="newspaper"]');
+    const panoShown = !!form.querySelector('[data-sr="panorama"]');
     if (data.meta) this.meta = { ...this.meta, ...data.meta };
-    const { meta, hintsStrict, ticker, newspaper, ...rest } = data;
+    const { meta, hintsStrict, ticker, newspaper, panorama, ...rest } = data;
+    void panorama;
     void meta;
     if (tickerShown) { this.ticker = readTickerForm(form, ticker); return; }
+    if (panoShown) { this.panorama = readPanoramaForm(form); return; }
     if (paperShown) { this.newspaper = sanitizeNewspaper({ ...this.newspaper, ...(newspaper ?? {}), playerSkip: !!newspaper?.playerSkip }); return; }
     if (hintsStrict !== undefined) this.hintsStrict = !!hintsStrict;
     this.cfg = sanitizeConfig(deepMerge(this.cfg, rest));
@@ -256,6 +276,7 @@ export class RevealEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     this.element.querySelector('select[name="meta.kind"]')?.addEventListener("change", () => { this._collect(); this.render(); });
     this._srItemsCleanup = bindTickerItems(this.element); // przy zamknięciu this.element jest już null — trzymamy sprzątanie
     bindNewspaperForm(this.element);
+    bindPanoramaForm(this.element, (fn) => { this._collect(); fn(this.panorama.layers); this.render(); });
     this.element.querySelector('[data-sr="ai-detect"]')?.addEventListener("click", () => this._aiDetect());
     this.element.querySelector('[data-sr="ai-clear"]')?.addEventListener("click", () => { this._collect(); this.hints = []; this.render(); });
     applyShowIf(this.element);
@@ -270,6 +291,10 @@ export class RevealEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     this._collect();
     if (this.isTicker) return previewTicker(this.ticker);
     if (this.isNewspaper) return previewNewspaper(this.newspaper);
+    if (this.isPanorama) {
+      if (!sanitizePanorama(this.panorama).layers.length) return ui.notifications.warn(T("Pano.NeedLayers"));
+      return playSplash({ panorama: this.panorama });
+    }
     if (!this.meta.sketch || !this.meta.painted) return ui.notifications.warn(T("Editor.NeedImages"));
     playSplash({ sketchUrl: this.meta.sketch, paintedUrl: this.meta.painted, config: this.cfg, hints: this.hints ?? null, hintsStrict: !!this.hintsStrict });
   }
@@ -366,6 +391,12 @@ export class RevealEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     if (!this.meta.name?.trim()) this.meta.name = T("Editor.Unnamed");
     if (this.isTicker) { await this._saveTicker(); return; }
+    if (this.isPanorama) {
+      const saved = await savePreset({ id: this.presetId, name: this.meta.name, kind: "panorama", panorama: this.panorama });
+      this.presetId = saved.id;
+      RevealManager.instance?.render();
+      return;
+    }
     if (this.isNewspaper) {
       const saved = await savePreset({ id: this.presetId, name: this.meta.name, kind: "newspaper", newspaper: this.newspaper });
       this.presetId = saved.id;
@@ -436,6 +467,11 @@ export class RevealManager extends HandlebarsApplicationMixin(ApplicationV2) {
         const n = sanitizeNewspaper(p.newspaper);
         Object.assign(o, { isNewspaper: true, paper: n.paper, effectLabel: T("Newspaper.Meta", { kind: T("Kind.newspaper"), turns: n.turns, sec: n.spinSec }) });
       }
+      if (isPanorama(p)) {
+        const n = sanitizePanorama(p.panorama);
+        Object.assign(o, { isPanorama: true, layers: n.layers.filter((l) => !l.w).map((l) => l.src),
+          effectLabel: T("Pano.Meta", { kind: T("Kind.panorama"), n: n.layers.length, sec: n.duration }) });
+      }
       return o;
     });
     const tickers = presets.filter((p) => isTicker(p)).map((p) => {
@@ -446,7 +482,7 @@ export class RevealManager extends HandlebarsApplicationMixin(ApplicationV2) {
     return {
       isGM: game.user.isGM,
       presets,
-      splashes: presets.filter((p) => p.kind === "splash"),
+      splashes: presets.filter((p) => p.kind === "splash" || p.kind === "panorama"),
       transitions: presets.filter((p) => p.kind === "transition" || p.kind === "newspaper"),
       tickers,
       onAirName: tickers.find((p) => p.onAir)?.name ?? "",
@@ -508,7 +544,7 @@ export class RevealManager extends HandlebarsApplicationMixin(ApplicationV2) {
   static async #onPreload(event, target) {
     const p = RevealManager.#preset(target);
     if (!p) return;
-    await preloadForAll([p.sketch, p.painted]);
+    await preloadForAll(isPanorama(p) ? panoramaUrls(p.panorama) : [p.sketch, p.painted]);
     ui.notifications.info(TE("Manager.Preloaded", { name: p.name }));
   }
   static async #onCloseAll() { broadcastClose(); }
@@ -556,7 +592,8 @@ export class RevealManager extends HandlebarsApplicationMixin(ApplicationV2) {
           try { return new URL(t, location.href).origin === location.origin ? t : ""; } catch { return ""; }
         };
         const sketch = local(raw.sketch), painted = local(raw.painted);
-        const p = await savePreset({ name: raw.name, kind: raw.kind, sketch, painted, config: raw.config, hints: raw.hints, hintsStrict: raw.hintsStrict, ticker: raw.ticker, newspaper: raw.newspaper });
+        const p = await savePreset({ name: raw.name, kind: raw.kind, sketch, painted, config: raw.config, hints: raw.hints, hintsStrict: raw.hintsStrict, ticker: raw.ticker, newspaper: raw.newspaper,
+          panorama: raw.panorama && typeof raw.panorama === "object" ? { ...raw.panorama, layers: (Array.isArray(raw.panorama.layers) ? raw.panorama.layers : []).map((l) => ({ ...l, src: local(l?.src) })) } : undefined });
         ui.notifications.info(TE("Manager.Imported", { name: p.name }));
         if ((raw.sketch && !sketch) || (raw.painted && !painted)) ui.notifications.warn(T("Manager.ImportUrls"));
         this.render();

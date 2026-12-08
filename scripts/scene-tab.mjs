@@ -24,7 +24,7 @@ const overrideCountOf = (f) => Object.keys(foundry.utils.flattenObject(f.overrid
 /** Treść zakładki (bez otoczki `.tab`): grupy „Na tej scenie” (z linią „Teraz” i podglądem), gazeta, obrazy, nadpisania. */
 function tabInner(scene) {
   const f = sceneFlags(scene);
-  const presets = listPresets().filter((p) => p.kind !== "ticker"); // pasek wiadomości nie jest przejściem sceny
+  const presets = listPresets().filter((p) => p.kind !== "ticker" && p.kind !== "panorama"); // pasek wiadomości i panorama (splash na żądanie) nie są przejściem sceny
   // preset usunięty/niedostępny: zaznacz osobną opcję, żeby zapis sceny nie wyczyścił po cichu powiązania
   const missing = f.presetId && !getPreset(f.presetId)
     ? [`<option value="${esc(f.presetId)}" selected>${esc(T("Scene.MissingPreset"))}: ${esc(f.presetId)}</option>`] : [];

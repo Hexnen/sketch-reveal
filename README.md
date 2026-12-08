@@ -4,8 +4,8 @@ Splashe i przejścia scen „szkic → obraz malowany” (efekty WebGL z `reveal
 [Hexnen/roleplay](https://github.com/Hexnen/roleplay), gałąź `feat/foundry-sketch-reveal`).
 
 ## Użycie
-- **Menedżer**: lewy pasek narzędzi sceny → przycisk **Reveal** (pędzel, pod Journal Notes; tylko GM). Presety: splashe i przejścia; wbudowane
-  przykłady (ulica / miasto / baza) są tylko do odczytu — zduplikuj, żeby edytować.
+- **Menedżer**: lewy pasek narzędzi sceny → przycisk **Reveal** (pędzel, pod Journal Notes; tylko GM). Presety: splashe (też panoramy) i przejścia; wbudowane
+  przykłady (ulica / miasto / baza, pięć panoram) są tylko do odczytu — zduplikuj, żeby edytować.
 - **Per scena**: konfiguracja sceny → zakładka **Reveal** (obok Miscellaneous): preset, wyzwalacz, własne obrazy
   (puste malowane = tło sceny), nadpisania konfiguracji presetu (zapisują się tylko różnice).
 - **Splash dla wszystkich**: najpierw każdy klient przygotowuje się za zasłoną, GM startuje dopiero, gdy wszyscy
@@ -106,6 +106,27 @@ Test bez Foundry: `tools/harness-newspaper.html` (zestawy tekstów: domyślne, d
 „strona w 1:1” pokazuje samą stronę do czytania; „fotograf” — multi z atrapami tokenów: 4 grupy, samotny token
 i ukryty, albo multi bez tokenów; parametry `shots=multi|none`, `style=modern`, `reduced`, `pad`). Kopie Modesto Condensed w `tools/fonts` są tylko lokalne
 (licencja Fontspring, w `.gitignore`).
+
+## Panorama (kinowy splash z warstw)
+
+Rodzaj presetu „Panorama”: splash na żądanie (jak zwykły splash — bariera gotowości, „Pokaż wszystkim”, makro z miniatury)
+z malowanych warstw od nieba do pierwszego planu. Bez kursora kamera „oddycha”: powolny dryf, przy którym warstwy rozsuwają się
+z paralaksą (głębia warstwy 0–1,5), najazd głębią (bliższe plany rosną bardziej), na wąskim ekranie przejazd w poziomie.
+Opcjonalnie kamera patrzy za kursorem (po 2,5 s bezruchu wraca dryf). Atmosfera: ruchome niebo, promienie, mgiełka
+i niska mgła wstawione między plany, smugi mgły, połysk wody, sygnał na niebie, migoczące latarnie, duszki (mały obraz
+w kadrze, np. kołyszący się sterowiec), deszcz, winieta. Kino: czarne paski (domyślnie 2,35:1; wjazd / otwarcie od środka /
+stałe; na pionowym ekranie zabierają najwyżej 44% wysokości), napis na środku kadru między paskami (silnik napisu
+z `fx/title.mjs` — te same style i zaniki). Wejście z czerni albo wznoszenie warstw; wyjście rozpłynięciem w scenę albo
+ściemnieniem. Pominięcie przeskakuje do wyjścia. Ograniczony ruch: bez dryfu, deszczu i ruchu pasków.
+Wydajność: na klatkę tylko `transform`/`opacity` (≤ 10 planów + 2 paski), otoczenie to animacje CSS na kompozytorze,
+deszcz to jedno płótno 2D w DPR 1; limit klatek z ustawień klienta.
+Wbudowane przykłady (5): „Nowy Jork nad rzeką”, „Nowy Jork, dzielnica kamienic”, „Miasto nad zatoką”, „Miasto nocą”
+(deszcz, sterowiec, sygnał, ściemnienie), „Miasto w słońcu” (wznoszenie warstw) — obrazy w `samples/panorama/`
+(źródła: `samples/panorama/SOURCES.md`). Kod: `scripts/fx/panorama.mjs` (silnik, czysty DOM), `fx/panorama-config.mjs`
+(sanityzacja), `fx/panorama-samples.mjs`, `panorama-play.mjs` (odtwarzacz w nakładce splasha), `panorama-form.mjs` (edytor).
+Podgląd bez Foundry: `tools/harness-panorama.html?set=rzeka|kamienice|zatoka|noc|slonce` przez serwer statyczny
+w katalogu modułu (`&auto`, `&loop`, `&ui=0`, `&t=4.5` stopklatka, `&reduced=1`, `&cursor=1`, `&bars=0|open|static`,
+`&aspect=1.85`, `&in=rise`, `&out=black`, `&fps=30`, `&title=Tekst`).
 
 ## Media Optimizer (opcjonalnie)
 Z modułem [Media Optimizer (Local)](https://github.com/Hexnen/local-media-optimizer) edytor presetu ma przycisk **Zoptymalizuj obrazy**:

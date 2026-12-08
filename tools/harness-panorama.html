@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><title>harness-panorama</title>
+<!-- Panorama bez Foundry: serwer statyczny w katalogu modułu, potem
+     tools/harness-panorama.html?set=rzeka|kamienice|zatoka|noc|slonce  (&auto — gra od razu, &loop, &ui=0 bez paska,
+     &t=4.5 stopklatka, &reduced=1, &cursor=1, &bars=0|open|static, &aspect=1.85, &fps=30, &lite=1, &title=Tekst) -->
+<style>
+html,body{margin:0;height:100%;background:#1d2328;color:#ddd;font:13px system-ui;overflow:hidden}
+#bar{position:fixed;left:0;right:0;top:0;z-index:5;padding:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:rgba(10,10,10,.75)}
+#host{position:fixed;inset:0}
+#info{opacity:.75}
+</style></head><body>
+<div id="host"></div>
+<div id="bar">
+ <select id="set"></select>
+ <button id="play">▶ play</button><button id="skip">skip</button>
+ <label>t <input id="t" type="range" min="0" max="20" step="0.05" value="0" style="width:260px"></label>
+ <span id="info"></span>
+</div>
+<script type="module">
+import { createPanorama } from "../scripts/fx/panorama.mjs";
+import { panoramaSamples } from "../scripts/fx/panorama-samples.mjs";
+import { sanitizePanorama } from "../scripts/fx/panorama-config.mjs";
+const q = new URLSearchParams(location.search);
+const sets = panoramaSamples("../samples");
+const $ = (id) => document.getElementById(id);
+for (const s of sets) $("set").add(new Option(s.name, s.id.replace("builtin-pano-", "")));
+$("set").value = q.get("set") ?? "rzeka";
+if (q.get("ui") === "0") $("bar").style.display = "none";
+let pano = null;
+function data() {
+  const s = sets.find((x) => x.id === `builtin-pano-${$("set").value}`) ?? sets[0];
+  const p = structuredClone(s.panorama);
+  if (q.has("bars")) p.bars = q.get("bars") === "0" ? { on: false } : { on: true, motion: q.get("bars") };
+  if (q.has("aspect")) p.bars = { ...(p.bars ?? { on: true }), aspect: +q.get("aspect") };
+  if (q.has("cursor")) p.camera = { cursor: true };
+  if (q.has("title")) p.title = { ...p.title, text: q.get("title") };
+  if (q.has("in")) p.inStyle = q.get("in");
+  if (q.has("out")) p.outStyle = q.get("out");
+  return sanitizePanorama(p);
+}
+async function build(autoplay) {
+  pano?.dispose();
+  const t0 = performance.now();
+  pano = createPanorama({ host: $("host"), data: data(), reduced: q.get("reduced") === "1", lite: q.get("lite") === "1", fpsLimit: +(q.get("fps") ?? 0) });
+  window.pano = pano;
+  await pano.prepare();
+  $("t").max = pano.total.toFixed(2);
+  $("info").textContent = `prepare ${Math.round(performance.now() - t0)} ms · total ${pano.total.toFixed(1)} s`;
+  window.ready = true;
+  if (q.has("t")) pano.seek(+q.get("t"));
+  else if (autoplay) play();
+}
+// pomiar klatek (harness): ms między klatkami w trakcie odtwarzania
+window.frames = [];
+function play() {
+  window.frames = [];
+  let last = performance.now();
+  const m = (now) => { if (!pano?.playing) return; window.frames.push(now - last); last = now; requestAnimationFrame(m); };
+  pano.play().then(() => { if (q.has("loop")) build(true); });
+  requestAnimationFrame(m);
+}
+$("play").onclick = () => build(true);
+$("skip").onclick = () => pano?.skip();
+$("t").oninput = () => pano?.seek(+$("t").value);
+$("set").onchange = () => build(false);
+window.start = () => build(true);
+build(q.has("auto"));
+</script></body></html>
