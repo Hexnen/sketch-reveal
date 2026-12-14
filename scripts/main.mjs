@@ -9,7 +9,7 @@ import { attachNewspaper, cancelNewspaper, newspaperDebug, onTearDownNewspaper, 
 import { registerAiTypes } from "./ai-image.mjs";
 import { registerPerfSettings } from "./store.mjs";
 import { openKeys, registerKeysMenu } from "./keys-app.mjs";
-import { getPreset, listPresets, migrateSamplePaths, registerStore, resolveNewspaper, resolveScene } from "./store.mjs";
+import { getPreset, listPresets, migrateSamplePaths, registerStore, resolveNewspaper, resolveScene, SCENE_HOOK } from "./store.mjs";
 import { warmShaders } from "./fx/shader-warm.mjs";
 import { getSetting, life } from "./sync.mjs";
 
@@ -83,6 +83,7 @@ life.once("ready", () => {
   registerSocket();
   const mod = game.modules.get(MODULE_ID);
   mod.api = {
+    sceneHook: SCENE_HOOK, // inne moduły podają obrazy na wejście na scenę (store.mjs providedScene)
     openManager: () => apps().then((m) => m.RevealManager.open()),
     openKeys, // okno klucza OpenRouter (tylko GM)
     // pasek wiadomości: „pokaż wszystkim” działa jak przełącznik (na antenie ↔ zdjęty)

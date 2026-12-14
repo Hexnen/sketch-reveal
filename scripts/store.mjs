@@ -245,8 +245,26 @@ export function sceneBackground(scene) {
  */
 export function resolveScene(scene) {
   const f = sceneFlags(scene);
-  if (!f.enabled) return null;
+  if (!f.enabled) return providedScene(scene);
   return resolveSceneWith(scene, f);
+}
+
+/** Nazwa hooka dla innych modułów (też `api.sceneHook`, żeby mogły sprawdzić, że ta wersja go woła). */
+export const SCENE_HOOK = "sketchReveal.resolveScene";
+
+/**
+ * Scena bez własnego włączonego reveal: inny moduł może podać parę obrazów na wejście (np. splash z Moinens AI Gen):
+ * `Hooks.on("sketchReveal.resolveScene", (scene, out) => { out.reveal ??= { sketchUrl, paintedUrl, config, name, trigger } })`.
+ * Nic nie jest zapisywane na scenie; własne ustawienie MG (włączone) zawsze ma pierwszeństwo i hooka wtedy nie ma.
+ */
+function providedScene(scene) {
+  if (!scene) return null;
+  const out = { reveal: null };
+  Hooks.callAll(SCENE_HOOK, scene, out);
+  const r = out.reveal;
+  if (!r?.sketchUrl || !r?.paintedUrl) return null;
+  return { preset: null, hints: null, hintsStrict: false, sketchUrl: r.sketchUrl, paintedUrl: r.paintedUrl, config: sanitizeConfig(r.config),
+    trigger: r.trigger === "view" ? "view" : "activate", name: String(r.name ?? "") };
 }
 
 /**
