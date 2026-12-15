@@ -11,7 +11,7 @@ import { clientPerf } from "./store.mjs";
 import { canSkipOverlay } from "./sync.mjs";
 import { sleep, READY_TIMEOUT_MS, syncClock, reportTransitionReady, transitionStart } from "./splash-sync.mjs";
 export { createSyncHud } from "./sync-hud.mjs";
-export { showSplashToAll, preloadForAll, broadcastClose, registerSocket, transitionSyncId, noteSceneActivation, sawSceneActivation, syncIdForScene, prepareTransitionSync, awaitTransitionGo, transitionReadyOnly, runTransitionBarrier } from "./splash-sync.mjs";
+export { showSplashToAll, preloadForAll, broadcastClose, registerSocket, transitionSyncId, noteSceneActivation, noteLocalActivation, takeLocalActivation, sawSceneActivation, syncIdForScene, prepareTransitionSync, awaitTransitionGo, transitionReadyOnly, runTransitionBarrier } from "./splash-sync.mjs";
 
 let currentSplash = null;     // { overlay, player, close() }
 let currentTransition = null; // { overlay, player, close() }

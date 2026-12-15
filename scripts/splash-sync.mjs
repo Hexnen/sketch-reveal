@@ -28,6 +28,9 @@ const HIDDEN_GRACE_MS = 3000;
 const START_LEAD_MS = 500; // „go” niesie czas startu = teraz + 500 ms (zegar GM-a) — tyle ma dojść do wszystkich klientów
 /** Czas epokowy w ms z wysoką rozdzielczością (monotoniczny; różnice między klientami wyznacza syncClock). */
 const epoch = () => performance.timeOrigin + performance.now();
+/** Id TEJ strony (karty). Odpowiedź tsync adresowana po użytkowniku trafia do każdej jego karty — gracz z PC i telefonem
+ *  liczyłby różnicę zegara z cudzego c0 (inny komputer, inny zegar) i startował przesunięty (BH6-SR1). */
+const PAGE = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 /* ---------------------------------------------------------------- splash dla wszystkich (z barierą gotowości) */
 // Klienci rozwiązują preset lokalnie po `presetId` (stan świata), więc gracz nie wymusi splasha z własnym obrazem ani nie
 // zamknie cudzego. Podrobione „ready” z gniazda skraca najwyżej barierę GM-a (kosmetyka).
@@ -64,7 +67,7 @@ function syncClock(id) {
   let n = 0;
   const send = () => {
     if (n++ >= 6 || !tsyncPending.has(id)) return;
-    busEmit({ action: "tsync", id, userId: game.user.id, c0: epoch() });
+    busEmit({ action: "tsync", id, userId: game.user.id, page: PAGE, c0: epoch() });
     setTimeout(send, 70);
   };
   send();
@@ -72,7 +75,7 @@ function syncClock(id) {
 }
 function onTsyncReply(msg) {
   const samples = tsyncPending.get(msg.id);
-  if (!samples || msg.to !== game.user.id || typeof msg.c0 !== "number" || typeof msg.g !== "number") return;
+  if (!samples || msg.to !== game.user.id || msg.page !== PAGE || typeof msg.c0 !== "number" || typeof msg.g !== "number") return;
   const c1 = epoch(), rtt = c1 - msg.c0;
   if (!(rtt >= 0 && rtt < 5000)) return;
   samples.push({ rtt, offset: msg.g + rtt / 2 - c1 });
@@ -199,7 +202,7 @@ export function registerSocket() {
   busOn("splash", (msg, senderId) => { if (fromGM(senderId)) onSplashState(msg); });
   busOn("ready", (msg) => { if (typeof msg.id === "string" && runs.has(msg.id)) onReady(msg); });
   // synchronizacja zegara: inicjator odpowiada swoim czasem
-  busOn("tsync", (msg) => { if (typeof msg.id === "string" && typeof msg.userId === "string" && runs.has(msg.id)) busEmit({ action: "tsync-r", id: msg.id, to: msg.userId, c0: msg.c0, g: epoch() }); });
+  busOn("tsync", (msg) => { if (typeof msg.id === "string" && typeof msg.userId === "string" && typeof msg.page === "string" && runs.has(msg.id)) busEmit({ action: "tsync-r", id: msg.id, to: msg.userId, page: msg.page.slice(0, 64), c0: msg.c0, g: epoch() }); });
   busOn("tsync-r", (msg) => { if (typeof msg.id === "string") onTsyncReply(msg); });
   busOn("preload", (msg) => { preloadImages(msg.urls); });
   // gniazdo nie jest uwierzytelnione: faza/userId nie-string wywaliłyby panel GM-a (phaseLabel → startsWith) co 500 ms
@@ -225,6 +228,20 @@ export function noteSceneActivation(sceneId) {
   // „tgo” z POPRZEDNIEJ aktywacji tej sceny, którego ten klient nie zużył (nie grał przejścia) — inaczej przy tej
   // aktywacji wystartowałby od razu, nie czekając na wspólny start (syncId jest stały dla sceny).
   transitionGoSeen.delete(transitionSyncId(sceneId));
+}
+
+/* Inicjator wspólnego startu = STRONA, która wysłała aktywację, nie użytkownik (BH6-SR2): updateScene niesie tylko userId, więc
+   ten sam GM z dwiema kartami (PC + tablet) uruchamiał dwie bariery — dwa „tgo” i odpowiedzi tsync z dwóch różnych zegarów
+   u każdego klienta. preUpdateScene leci tylko u klienta, który woła update [K] (client-backend.mjs), więc tam znakujemy. */
+const localActivations = new Map(); // sceneId → performance.now() aktywacji wysłanej z tej strony
+const LOCAL_ACTIVATION_TTL_MS = 30000;
+/** Hook preUpdateScene (tylko strona wołająca update): ta strona aktywuje scenę. */
+export function noteLocalActivation(sceneId) { localActivations.set(sceneId, performance.now()); }
+/** Hook updateScene: czy aktywację wysłała ta strona (zużywa znacznik). */
+export function takeLocalActivation(sceneId) {
+  const at = localActivations.get(sceneId);
+  localActivations.delete(sceneId);
+  return at !== undefined && performance.now() - at < LOCAL_ACTIVATION_TTL_MS;
 }
 
 /** Ten klient widział aktywację sceny w ciągu ostatnich 2 minut. Tylko sprawdza — wpis zużywa syncIdForScene. */

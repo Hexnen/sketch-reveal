@@ -1,7 +1,7 @@
 import { T } from "./util.mjs";
 import { MODULE_ID, sanitizeConfig } from "./config.mjs";
 import {
-  armTransition, cancelTransition, noteSceneActivation, preloadImages, registerSocket, runTransition,
+  armTransition, cancelTransition, noteLocalActivation, noteSceneActivation, preloadImages, takeLocalActivation, registerSocket, runTransition,
   runTransitionBarrier, sawSceneActivation, syncIdForScene, transitionReadyOnly, transitionSyncId,
 } from "./play.mjs";
 import { onAirPresetId, onPresetsChanged, onUserConnected, previewTicker, registerTickerState, restoreTicker, startTicker, stopTicker, tickerDebug, toggleTicker } from "./ticker-play.mjs";
@@ -164,13 +164,17 @@ life.on("canvasTearDown", (cv, options) => {
 });
 
 /* ---- zmiana flag sceny / aktywacja: rozgrzej nowe obrazy */
+// tylko strona, która wysyła aktywację (preUpdate* leci wyłącznie u wołającego) — inicjator bariery to strona, nie użytkownik
+life.on("preUpdateScene", (scene, changes) => { if (changes?.active === true) noteLocalActivation(scene.id); });
 life.on("updateScene", (scene, changes, options, userId) => {
   if (changes.active === true) {
     noteSceneActivation(scene.id); // każdy klient: ta scena właśnie została aktywowana
     // aktywujący GM jest inicjatorem wspólnego startu przejścia (czeka na gotowość klientów i wysyła czas startu).
     // Niezależnie od JEGO ustawienia „transitions” (ustawienie klienta): gracze z włączonymi przejściami czekają na „tgo”,
     // więc bez bariery siedzieliby za zasłoną do limitu 60 s; sam GM bez przejścia zgłasza gotowość w canvasInit.
-    if (userId === game.user.id && game.user.isGM && (resolveScene(scene) || resolveNewspaper(scene))) {
+    // Druga karta tego samego GM-a (ten sam userId) jest zwykłym klientem (BH6-SR2).
+    const sentHere = takeLocalActivation(scene.id);
+    if (sentHere && userId === game.user.id && game.user.isGM && (resolveScene(scene) || resolveNewspaper(scene))) {
       runTransitionBarrier(scene.id, transitionSyncId(scene.id)).catch((e) => console.error(`${MODULE_ID} | wspólny start przejścia`, e));
     }
     // v14: hook leci przed Scene._onUpdateOperation → view(); klient, który już ogląda tę scenę (albo nie ma płótna), nie
