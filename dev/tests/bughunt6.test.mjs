@@ -1,7 +1,8 @@
 // Bughunt 6 (2026-12-15): testy regresji synchronizacji bez przeglądarki.
 //   node --test "dev/tests/*.test.mjs"   (z folderu modułu)
 // - BH6-SR1: odpowiedź tsync dla innej karty tego samego użytkownika nie może ustawić różnicy zegara tej karty;
-// - BH6-SR2: barierę wspólnego startu przejścia uruchamia tylko karta, która wysłała aktywację (nie każda karta tego GM-a).
+// - BH6-SR2: barierę wspólnego startu przejścia uruchamia tylko karta, która wysłała aktywację (nie każda karta tego GM-a);
+// - BH6-SR3: panorama zamknięta w trakcie pobierania warstwy nie zostawia żywego blob URL.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -123,6 +124,33 @@ test("BH6-SR2: znacznik aktywacji jest jednorazowy", () => {
   assert.equal(SS.takeLocalActivation("C1"), true);
   assert.equal(SS.takeLocalActivation("C1"), false);
   assert.equal(SS.takeLocalActivation("never"), false);
+});
+
+/* ---------------------------------------------------------------- BH6-SR3 */
+test("BH6-SR3: PanoramaPlayer zamknięty w trakcie pobierania nie zostawia blob URL", async () => {
+  const { PanoramaPlayer } = await import("../../scripts/panorama-play.mjs");
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => { await gate; return { ok: true, headers: { get: () => "image/webp" }, arrayBuffer: async () => new ArrayBuffer(8) }; };
+  const live = new Set();
+  const { createObjectURL: c0, revokeObjectURL: r0 } = URL;
+  URL.createObjectURL = (b) => { const u = c0(b); live.add(u); return u; };
+  URL.revokeObjectURL = (u) => { live.delete(u); r0(u); };
+  globalThis.Image ??= class { decode() { return Promise.resolve(); } };
+  try {
+    // bez konstruktora (efekt panoramy potrzebuje DOM): stan jak po `new`, efekt-atrapa
+    const p = Object.create(PanoramaPlayer.prototype);
+    Object.assign(p, { urls: [], fx: { dispose() {} } });
+    const loading = p._load("worlds/x/layer-unique-sr3.webp").catch(() => null);
+    await sleep(5);
+    p.dispose();      // Esc / „Zamknij u wszystkich” w trakcie pobierania
+    release();
+    await loading;
+    assert.equal(live.size, 0, "żaden blob URL nie przeżył zamknięcia");
+  } finally {
+    globalThis.fetch = origFetch; URL.createObjectURL = c0; URL.revokeObjectURL = r0;
+  }
 });
 
 await sleep(0);

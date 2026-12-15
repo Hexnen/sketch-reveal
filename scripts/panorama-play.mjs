@@ -15,8 +15,12 @@ export class PanoramaPlayer {
   }
 
   async _load(url) {
-    let src = url;
-    try { const blob = await fetchImageBlob(url); src = URL.createObjectURL(blob); this.urls.push(src); } catch { /* np. CORS — zwykły adres */ }
+    let src = url, blob = null;
+    try { blob = await fetchImageBlob(url); } catch { /* np. CORS — zwykły adres */ }
+    // zamknięte w trakcie pobierania (Esc, „Zamknij u wszystkich”, następny splash): dispose() już zwolnił swoje adresy —
+    // blob URL utworzony teraz trzymałby plik (dziesiątki MB) do przeładowania strony (BH6-SR3)
+    if (this.disposed) throw new Error("panorama disposed");
+    if (blob) { src = URL.createObjectURL(blob); this.urls.push(src); }
     const img = new Image();
     img.decoding = "async"; img.crossOrigin = "anonymous"; img.src = src;
     await img.decode();
@@ -29,6 +33,7 @@ export class PanoramaPlayer {
   skip() { this.fx.skip(); }
   setTitleExit() {}
   dispose() {
+    this.disposed = true;
     this.fx.dispose();
     // blob URL tła za paskami jest w CSS — zwalniamy po zdjęciu DOM
     for (const u of this.urls) URL.revokeObjectURL(u);
