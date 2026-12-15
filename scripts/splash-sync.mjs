@@ -56,12 +56,14 @@ function onSplashState(v) {
 
 const clockOffset = new Map(); // id sesji → { offset: zegar GM minus mój [ms], rtt }
 const tsyncPending = new Map(); // id sesji → próbki
+const tsyncSession = new Map(); // id sesji → numer pomiaru (id przejścia jest stały per scena: każda aktywacja mierzy od nowa)
 
 /**
  * Różnica zegara względem inicjatora (GM): kilka rund ping–pong przez gniazdo, wybieramy próbkę o najmniejszym RTT
  * (offset = g + rtt/2 − c1). Inicjator ma offset 0. Bez odpowiedzi klient startuje od razu po „go” (bez wspólnego czasu).
  */
 function syncClock(id) {
+  tsyncSession.set(id, (tsyncSession.get(id) ?? 0) + 1);
   if (runs.has(id)) { clockOffset.set(id, { offset: 0, rtt: 0 }); return; }
   tsyncPending.set(id, []);
   let n = 0;
@@ -265,6 +267,7 @@ function reportTransitionReady(id) {
 /** Klient: zgłoś gotowość, poczekaj na „tgo” i odczekaj do wspólnego czasu startu. */
 async function transitionStart(id, isClosed) {
   let waiter = null;
+  const session = tsyncSession.get(id);
   const startAt = await new Promise((resolve) => {
     if (transitionGoSeen.has(id)) { resolve(transitionGoSeen.get(id)); return; } // „tgo” już było
     const timer = setTimeout(() => resolve(null), TRANSITION_SYNC_WAIT_MS);
@@ -276,7 +279,8 @@ async function transitionStart(id, isClosed) {
     reportTransitionReady(id);
   });
   if (!waiter || transitionGoWaiters.get(id) === waiter) { transitionGoWaiters.delete(id); transitionGoSeen.delete(id); }
-  if (isClosed()) return;
+  // scena aktywowana ponownie, zanim to czekanie się skończyło: różnica zegara należy już do nowego przejścia
+  if (isClosed() || tsyncSession.get(id) !== session) return;
   const info = clockOffset.get(id);
   let delay = 0;
   if (typeof startAt === "number" && info && info.rtt < 1000) delay = Math.max(0, Math.min(5000, startAt - info.offset - epoch()));
