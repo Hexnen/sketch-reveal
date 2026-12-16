@@ -1,7 +1,7 @@
 import { T } from "./util.mjs";
 import { MODULE_ID, sanitizeConfig } from "./config.mjs";
 import {
-  armTransition, cancelTransition, noteLocalActivation, noteSceneActivation, preloadImages, takeLocalActivation, registerSocket, runTransition,
+  armTransition, cancelTransition, noteLocalActivation, noteSceneActivation, preloadImages, takeLocalActivation, registerSocket, runTransition, playSplash, showSplashToAll, holdTransition, joinTransition, pendingSceneId, whenNoTransition,
   runTransitionBarrier, sawSceneActivation, syncIdForScene, transitionReadyOnly, transitionSyncId,
 } from "./play.mjs";
 import { onAirPresetId, onPresetsChanged, onUserConnected, previewTicker, registerTickerState, restoreTicker, startTicker, stopTicker, tickerDebug, toggleTicker } from "./ticker-play.mjs";
@@ -9,7 +9,7 @@ import { attachNewspaper, cancelNewspaper, newspaperDebug, onTearDownNewspaper, 
 import { registerAiTypes } from "./ai-image.mjs";
 import { registerPerfSettings } from "./store.mjs";
 import { openKeys, registerKeysMenu } from "./keys-app.mjs";
-import { getPreset, listPresets, migrateSamplePaths, registerStore, resolveNewspaper, resolveScene, SCENE_HOOK } from "./store.mjs";
+import { getPreset, providedPayload, listPresets, migrateSamplePaths, registerStore, resolveNewspaper, resolveScene, SCENE_HOOK } from "./store.mjs";
 import { warmShaders } from "./fx/shader-warm.mjs";
 import { getSetting, life } from "./sync.mjs";
 
@@ -88,6 +88,10 @@ life.once("ready", () => {
     openKeys, // okno klucza OpenRouter (tylko GM)
     // edytor konfiguracji reveal dla innych modułów (tylko GM): { title, note, name, scene, config, sketch, painted, onSave(config) }
     editConfig: (custom) => (game.user.isGM ? apps().then((m) => new m.RevealEditor({ custom }).render({ force: true })) : Promise.resolve(null)),
+    // obrazy innego modułu: próba u siebie ({ sketchUrl, paintedUrl, config, name, scene }) i start u wszystkich (odnośnik
+    // rozwiązywany hookiem sketchReveal.resolveSplash, splash-sync.mjs)
+    playSplash: (reveal) => { const p = providedPayload(reveal); return p && playSplash(p); },
+    showRefToAll: (ref) => showSplashToAll(ref),
     // pasek wiadomości: „pokaż wszystkim” działa jak przełącznik (na antenie ↔ zdjęty)
     showToAll: (presetId) => (getPreset(presetId)?.kind === "ticker" ? toggleTicker(presetId) : apps().then((m) => m.showPresetToAll(presetId))),
     ticker: { start: startTicker, stop: stopTicker, toggle: toggleTicker, onAir: onAirPresetId, preview: previewTicker },
@@ -98,7 +102,7 @@ life.once("ready", () => {
   };
   // rozgrzewka gazety (fonty + pierwsze malowanie strony) tylko tam, gdzie gazeta może zagrać: GM (podgląd, edytor) albo
   // świat ma scenę z gazetą; scena, która dostanie gazetę później, rozgrzewa ją w updateScene
-  if (game.user.isGM || game.scenes.some((s) => resolveNewspaper(s))) warmNewspaperFont();
+  if (game.user.isGM || game.scenes.some((s) => resolveNewspaper(s))) whenNoTransition().then(warmNewspaperFont);
   if (game.user.isGM) migrateSamplePaths().catch((e) => console.warn(`${MODULE_ID} | migracja ścieżek przykładów`, e)); // SR-13, raz na świat
   if (game.user.isGM) {
     const later = () => { apps().catch(() => {}); loadSceneTab().catch(() => {}); };
@@ -112,13 +116,13 @@ life.once("ready", () => {
   life.on("aiImageGen.ready", (api) => { if (game.user.isGM) registerAiTypes(api); });
   if (getSetting("preload")) preloadScenes();
   // F4: programy WebGL efektów używanych w presetach/scenach kompilowane w tle (pierwszy reveal bez ~1 s zamrożenia)
-  setTimeout(() => {
+  whenNoTransition().then(() => sleep(3000)).then(() => {
     try {
       const cfgs = listPresets().filter((p) => p.config && p.kind !== "ticker" && p.kind !== "newspaper").map((p) => sanitizeConfig(p.config));
       for (const scene of game.scenes) { const r = resolveScene(scene); if (r) cfgs.push(r.config); }
       warmShaders(cfgs.map((c) => c.effectId), { glow: cfgs.some((c) => c.glow?.enabled), intro: cfgs.some((c) => c.intro?.enabled) }).catch(() => {});
     } catch (e) { console.warn(`${MODULE_ID} | rozgrzewka shaderów`, e); }
-  }, 3000);
+  });
 });
 
 /** Rozgrzej cache obrazami scen z włączonym reveal (aktywna + przeglądana), żeby start był natychmiastowy. */
@@ -132,13 +136,33 @@ function preloadScenes() {
   if (urls.length) preloadImages(urls);
 }
 
-/* ---- przejścia sceny: zasłona w canvasInit (przed pierwszą klatką), odtwarzanie w canvasReady */
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ---- przejścia sceny: przygotowanie przed rysowaniem nowej sceny (Canvas#draw), odtwarzanie w canvasReady */
+let drawCount = 0;
+function wrapDraw() {
+  const proto = foundry.canvas.Canvas.prototype, draw = proto.draw;
+  proto.draw = async function (scene, ...rest) {
+    const n = ++drawCount;
+    try {
+      const fresh = scene && scene.id !== lastSceneId && !resolveNewspaperFor(scene);
+      const r = fresh && resolveFor(scene, { fresh: firstDraw || sawSceneActivation(scene.id) });
+      if (r) await holdTransition(scene, r);
+    } catch (e) { console.error(`${MODULE_ID} | przygotowanie przejścia`, e); }
+    if (n !== drawCount) return this; // w trakcie przygotowania wybrano inną scenę: rysuje ją nowsze wywołanie
+    return draw.call(this, scene, ...rest);
+  };
+}
+life.once("setup", wrapDraw);
 life.on("canvasInit", () => {
   const scene = canvas.scene;
   const sameScene = scene?.id === lastSceneId;
   lastSceneId = scene?.id ?? null;
   const first = firstDraw;
   firstDraw = false;
+  // przejście przygotowane przed rysowaniem tej sceny (holdTransition) zostaje; każde inne znika
+  const prepared = !!scene && !sameScene && pendingSceneId() === scene.id;
+  if (prepared) { cancelNewspaper(); joinTransition(syncIdForScene(scene.id)); return; }
   cancelTransition();
   if (!scene || sameScene) { // przeładowanie tej samej sceny (np. zmiana ustawień) nie odpala przejścia
     cancelNewspaper();
@@ -162,7 +186,8 @@ life.on("canvasReady", () => { runTransition(); runNewspaper(); });
 life.on("canvasTearDown", (cv, options) => {
   // puste płótno (scena zdjęta, brak poziomu): v14 pomija wtedy canvasInit — powrót do tej samej sceny to nowe wejście
   if (!options?.nextScene || !options?.nextLevel) lastSceneId = null;
-  cancelTransition(); onTearDownNewspaper(options);
+  if (pendingSceneId() !== (options?.nextScene?.id ?? null) || !pendingSceneId()) cancelTransition();
+  onTearDownNewspaper(options);
 });
 
 /* ---- zmiana flag sceny / aktywacja: rozgrzej nowe obrazy */

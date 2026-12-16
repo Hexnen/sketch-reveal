@@ -4,11 +4,17 @@
 /* panorama ma własne czarne tło i sama rozpływa się w scenę (wyjście „rozpłynięcie”) */
 .sketch-reveal-overlay.sr-splash.sr-panorama { background: transparent; }
 /* przejście sceny: pod interfejsem Foundry (z-index app/ui), nad płótnem */
-.sketch-reveal-overlay.sr-transition { z-index: 20; background: var(--sr-cover, #fff); transition: opacity var(--sr-fade, 1s) ease; }
+.sketch-reveal-overlay.sr-transition { z-index: 20; background: #000; transition: opacity var(--sr-fade, 1s) ease; }
+.sketch-reveal-overlay.sr-transition.sr-hidden { opacity: 0; pointer-events: none; transition: none; }
+.sketch-reveal-overlay > .sr-shot { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .sketch-reveal-overlay.sr-transition.sr-fading { opacity: 0; pointer-events: none; }
 .sketch-reveal-overlay .sr-stage { position: absolute; inset: 0; overflow: hidden; }
-.sketch-reveal-overlay.sr-loading .sr-stage { visibility: hidden; }
-.sketch-reveal-overlay.sr-transition:not(.sr-ready) .sr-stage.sr-wait { visibility: hidden; }
+.sketch-reveal-overlay.sr-loading .sr-stage { visibility: hidden; opacity: 0; }
+.sketch-reveal-overlay.sr-splash { transition: opacity .35s ease, background-color .6s ease; }
+.sketch-reveal-overlay.sr-splash .sr-stage { transition: opacity .6s ease; }
+.sketch-reveal-overlay.sr-splash.sr-loading { background: transparent; }
+.sketch-reveal-overlay.sr-transition .sr-stage.sr-wait { background: var(--sr-cover, #fff); opacity: 0; transition: opacity .8s ease; }
+.sketch-reveal-overlay.sr-transition.sr-ready .sr-stage.sr-wait { opacity: 1; }
 .sr-frame { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); overflow: hidden; }
 .sr-cam { position: absolute; inset: 0; transform-origin: 50% 50%; isolation: isolate; }
 .sr-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }

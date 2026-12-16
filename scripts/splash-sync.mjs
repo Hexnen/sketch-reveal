@@ -7,7 +7,7 @@
    GM-a dostają ją jak dotąd. Spóźniony klient nadal nie dostaje trwającego splasha (jak przy onChange). Wszyscy klienci muszą
    mieć tę samą wersję modułu (stary klient słucha ustawienia). */
 import { MODULE_ID } from "./config.mjs";
-import { getPreset, presetPayload } from "./store.mjs";
+import { getPreset, presetPayload, providedPayload } from "./store.mjs";
 import { busEmit, busListen, busOn, fromGM, scope } from "./sync.mjs";
 import { createSyncHud } from "./sync-hud.mjs";
 import { closeCurrent, preloadImages, stageSplash } from "./play.mjs";
@@ -47,11 +47,23 @@ function sendPhase(v) {
 function onSplashState(v) {
   if (!v || typeof v.id !== "string" || typeof v.phase !== "string") return;
   if (v.phase === "prepare") {
-    const preset = getPreset(v.presetId);
-    if (preset) clientPrepare(v.id, presetPayload(preset));
+    const payload = sourcePayload(v.ref ?? v.presetId);
+    if (payload) clientPrepare(v.id, payload);
   } else if (v.phase === "go") clientGo(v.id, v.startAt);
   else if (v.phase === "tgo") { transitionGoSeen.set(v.id, v.startAt); transitionGoWaiters.get(v.id)?.(v.startAt); } // wspólny start przejścia sceny
   else if (v.phase === "close") closeCurrent();
+}
+
+/**
+ * Co gra „dla wszystkich”: id presetu albo odnośnik innego modułu (zwykły obiekt), który KAŻDY klient rozwiązuje sam ze
+ * stanu świata: `Hooks.on("sketchReveal.resolveSplash", (ref, out) => { out.reveal ??= { sketchUrl, paintedUrl, config, name, scene } })`.
+ */
+function sourcePayload(source) {
+  if (typeof source === "string") { const preset = getPreset(source); return preset ? presetPayload(preset) : null; }
+  if (!source || typeof source !== "object") return null;
+  const out = { reveal: null };
+  Hooks.callAll("sketchReveal.resolveSplash", source, out);
+  return providedPayload(out.reveal);
 }
 
 const clockOffset = new Map(); // id sesji → { offset: zegar GM minus mój [ms], rtt }
@@ -131,9 +143,10 @@ function onReady({ id, userId, ok }) {
  * gdy każdy aktywny klient zgłosi gotowość (klienci, którzy w międzyczasie wypadną, nie blokują; limit czasu →
  * ostrzeżenie, kogo zabrakło; spóźnieni startują, gdy skończą).
  */
-export async function showSplashToAll(presetId) {
+export async function showSplashToAll(source) {
   if (!game.user.isGM) return;
-  if (!getPreset(presetId)) return ui.notifications.warn(game.i18n.localize("SKETCHREVEAL.Macro.Missing"));
+  if (!sourcePayload(source)) return ui.notifications.warn(game.i18n.localize("SKETCHREVEAL.Macro.Missing"));
+  const what = typeof source === "string" ? { presetId: source } : { ref: source };
   const id = foundry.utils.randomID();
   const expected = new Set(game.users.filter((u) => u.active && !isRecordingCamera(u)).map((u) => u.id));
   const run = { ready: new Set(), failed: new Set(), expected, wake: () => {}, heard: new Map() };
@@ -160,7 +173,7 @@ export async function showSplashToAll(presetId) {
     run.heard.set(m.userId, { at: performance.now(), visible: m.visible });
   });
   let hud, ticker;
-  const state = (phase, extra = {}) => sendPhase({ id, presetId, phase, ...extra });
+  const state = (phase, extra = {}) => sendPhase({ id, ...what, phase, ...extra });
   try {
     state("prepare");
     t0 = performance.now();

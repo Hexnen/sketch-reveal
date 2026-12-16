@@ -116,28 +116,92 @@ export function stageSplash({ sketchUrl, paintedUrl, config, hints = null, hints
 export function playSplash(payload) { return stageSplash(payload).start(); }
 
 /* ---------------------------------------------------------------- przejście sceny */
-// Przejście gra się u każdego klienta osobno (scena ładuje się u każdego we własnym tempie) — ale nakładka startuje
-// dopiero po pełnym przygotowaniu, a zasłona wisi od canvasInit, więc nikt nie zobaczy "gołej" sceny ani nie dostanie
-// efektu w połowie. Obrazy są rozgrzewane z góry (preloadImages przy ready i przy zmianie flag sceny).
-let pending = null; // { overlay, player, ready, cfg, cancel() }
+// Przejście gra się u każdego klienta osobno (scena ładuje się u każdego we własnym tempie). Kolejność (holdTransition
+// z opakowania Canvas#draw, main.mjs): stara scena zostaje na ekranie, aż reveal i tekstury nowej będą gotowe; dopiero
+// wtedy na wierzch idzie zrzut starej sceny (nic nie widać), pod nim rysuje się nowa, a w canvasReady z tego zrzutu
+// wchodzi przejście. Bez pustej kartki na czas ładowania i bez mignięcia "gołej" nowej sceny. Obrazy są rozgrzewane z góry
+// (preloadImages przy ready i przy zmianie flag sceny).
+let pending = null; // { sceneId, overlay, player, ready, cfg, setSync(id), show(), cancel() }
+const PREPARE_WAIT_MS = 30000; // dłużej nie trzymamy starej sceny — reszta przygotowania dzieje się pod zrzutem
 
-/** canvasInit: natychmiast zasłoń scenę (kolor papieru) i zacznij ładować — bez mignięcia żywej sceny. */
-export function armTransition(resolved, syncId = null) {
+export const pendingSceneId = () => pending?.sceneId ?? null;
+/** Po przejściu (albo od razu, gdy żadne nie gra): ciężkie rozgrzewki nie przycinają reveala. */
+export async function whenNoTransition() { while (pending || currentTransition) await sleep(500); }
+
+/* Po odświeżeniu strony przejście startowało w środku rozruchu Foundry i modułów (klatki po 0,3–1 s): poczekaj, aż gra
+   będzie gotowa i wątek uspokoi się na chwilę — najwyżej BOOT_WAIT_MS po „ready”. */
+const BOOT_WAIT_MS = 8000, CALM_MS = 800, SLOW_FRAME_MS = 120;
+async function settle(isClosed) {
+  if (!game.ready) await Promise.race([new Promise((r) => Hooks.once("ready", r)), sleep(30000)]);
+  const end = performance.now() + BOOT_WAIT_MS;
+  let prev = performance.now(), since = prev;
+  while (!isClosed() && !document.hidden && performance.now() < end) {
+    await Promise.race([new Promise((r) => requestAnimationFrame(r)), sleep(500)]);
+    const now = performance.now();
+    if (now - prev > SLOW_FRAME_MS) since = now;
+    prev = now;
+    if (now - since >= CALM_MS) return;
+  }
+}
+export function joinTransition(syncId) { if (syncId) pending?.setSync(syncId); }
+
+/** Zrzut tego, co płótno pokazuje w tej chwili, jako zwykłe <canvas> (rysowane w tym samym zadaniu co render). */
+function snapshot() {
+  try {
+    const view = canvas.app.view;
+    canvas.app.renderer.render(canvas.app.stage);
+    const c = document.createElement("canvas");
+    c.width = view.width; c.height = view.height; c.className = "sr-shot";
+    c.getContext("2d").drawImage(view, 0, 0);
+    return c;
+  } catch (e) { console.warn(`${MODULE_ID} | zrzut sceny`, e); return null; }
+}
+
+/** Przed rysowaniem nowej sceny: przygotuj przejście przy starej na ekranie, potem przykryj ją jej zrzutem. */
+export async function holdTransition(scene, resolved) {
+  const t = armTransition(resolved, null, scene.id);
+  const textures = Promise.resolve().then(() => foundry.canvas.TextureLoader.loadSceneTextures(scene, { expireCache: false })).catch(() => {});
+  const t0 = performance.now();
+  await Promise.race([Promise.all([t.ready.then(() => { t.readyMs = Math.round(performance.now() - t0); }), textures.then(() => { t.texturesMs = Math.round(performance.now() - t0); })]), sleep(PREPARE_WAIT_MS)]);
+  console.debug(`${MODULE_ID} | przejście gotowe: reveal ${t.readyMs} ms, tekstury ${t.texturesMs} ms`);
+  if (pending === t) t.show();
+}
+
+export function armTransition(resolved, syncId = null, sceneId = null) {
   cancelTransition();
   if (syncId) syncClock(syncId); // różnica zegara względem aktywującego GM-a (wspólny start przejścia)
   const cfg = resolved.config;
   const overlay = makeOverlay("sr-transition");
-  overlay.style.setProperty("--sr-cover", isPlain(cfg.effectId) ? "#000000" : cfg.paper.paper ? cfg.paper.paperColor : "#ffffff");
+  overlay.classList.add("sr-hidden"); // niewidoczna, dopóki show() nie przykryje sceny
   const stage = document.createElement("div");
-  stage.className = "sr-stage sr-wait"; // płótno przed pierwszą klatką jest czarne: widać samą zasłonę aż do startu
+  stage.className = "sr-stage sr-wait"; // wchodzi (z kolorem papieru) dopiero na starcie, ze zrzutu starej sceny
+  stage.style.setProperty("--sr-cover", isPlain(cfg.effectId) ? "#000000" : cfg.paper.paper ? cfg.paper.paperColor : "#ffffff");
   overlay.append(stage);
   const player = new RevealPlayer({ container: stage, sketchUrl: resolved.sketchUrl, paintedUrl: resolved.paintedUrl, config: cfg, fit: "cover", perf: clientPerf(), hints: resolved.hints, hintsStrict: resolved.hintsStrict });
   let cancelled = false;
   const ready = player.prepare().then(() => !cancelled, (e) => { if (!cancelled) console.error(`${MODULE_ID} | przygotowanie przejścia`, e); return false; });
-  const t = { overlay, player, ready, cfg, syncId, cancel() { cancelled = true; clearTimeout(t.guard); player.dispose(); overlay.remove(); if (pending === t) pending = null; } };
+  let shown = false;
+  const t = {
+    sceneId, overlay, player, ready, cfg, syncId,
+    boot: !game.ready, // pierwsze rysowanie po wejściu do świata / odświeżeniu
+    setSync(id) { t.syncId = id; syncClock(id); },
+    // bez starej sceny (pierwsze wejście do świata) pod spodem zostaje czerń
+    show() {
+      if (shown) return; shown = true;
+      const shot = canvas?.ready ? snapshot() : null;
+      if (shot) overlay.prepend(shot);
+      // zrzut ma stanąć OD RAZU (bez wejścia z opacity 0: pod nim właśnie podmienia się scena)
+      overlay.style.transition = "none";
+      overlay.classList.remove("sr-hidden");
+      void overlay.offsetHeight;
+      overlay.style.transition = "";
+    },
+    cancel() { cancelled = true; clearTimeout(t.guard); player.dispose(); overlay.remove(); if (pending === t) pending = null; },
+  };
   pending = t;
   // zabezpieczenie: nie zostawiaj zasłony na zawsze (np. scena nie dojechała do canvasReady)
-  t.guard = setTimeout(() => { if (pending === t) t.cancel(); }, 45000);
+  t.guard = setTimeout(() => { if (pending === t) t.cancel(); }, 45000 + PREPARE_WAIT_MS);
+  return t;
 }
 
 export function cancelTransition() { pending?.cancel(); }
@@ -148,6 +212,7 @@ export async function runTransition() {
   if (!t) return;
   clearTimeout(t.guard);
   const { overlay, player, cfg } = t;
+  t.show(); // gdyby scena dorysowała się bez holdTransition
   let closed = false;
   const close = async () => {
     if (closed) return; closed = true;
@@ -174,6 +239,8 @@ export async function runTransition() {
     if (!(await Promise.race([t.ready, sleep(READY_TIMEOUT_MS).then(() => false)]))) { bail(); await close(); return; } // błąd/limit → bez efektu, scena żywa
     if (closed) { bail(); return; }
     if (t.syncId) await transitionStart(t.syncId, () => closed); // wspólny start (albo samodzielny, gdy brak sygnału)
+    if (closed) return;
+    if (t.boot) await settle(() => closed);
     if (closed) return;
     overlay.classList.add("sr-ready");
     await player.play();

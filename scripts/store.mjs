@@ -251,6 +251,12 @@ export function resolveScene(scene) {
   return resolveSceneWith(scene, f);
 }
 
+/** Obrazy i konfiguracja podane przez inny moduł → ładunek odtwarzacza (tytuł z nazwy `scene`), albo null. */
+export function providedPayload(r, scene = r?.scene) {
+  if (!r?.sketchUrl || !r?.paintedUrl) return null;
+  return { sketchUrl: r.sketchUrl, paintedUrl: r.paintedUrl, config: withSceneTitle(sanitizeConfig(r.config), scene), name: String(r.name ?? "") };
+}
+
 /** Nazwa hooka dla innych modułów (też `api.sceneHook`, żeby mogły sprawdzić, że ta wersja go woła). */
 export const SCENE_HOOK = "sketchReveal.resolveScene";
 
@@ -263,10 +269,8 @@ function providedScene(scene) {
   if (!scene) return null;
   const out = { reveal: null };
   Hooks.callAll(SCENE_HOOK, scene, out);
-  const r = out.reveal;
-  if (!r?.sketchUrl || !r?.paintedUrl) return null;
-  return { preset: null, hints: null, hintsStrict: false, sketchUrl: r.sketchUrl, paintedUrl: r.paintedUrl, config: withSceneTitle(sanitizeConfig(r.config), scene),
-    trigger: r.trigger === "view" ? "view" : "activate", name: String(r.name ?? "") };
+  const r = out.reveal, payload = providedPayload(r, scene);
+  return payload && { preset: null, hints: null, hintsStrict: false, ...payload, trigger: r.trigger === "view" ? "view" : "activate" };
 }
 
 /**

@@ -195,7 +195,7 @@ const STYLES = {
 
 export const DEFAULT_TITLE = {
   enabled: false, fromScene: true, text: "Aleja za barem", subtitle: "", appearAt: 0.6, style: "serif", place: "center",
-  hold: 0.9, exit: "blur", stay: 2.5, shade: 0.5, scale: 1,
+  hold: 0.9, exit: "blur", stay: 4, shade: 0.5, scale: 1,
 };
 
 /** Zakresy = min/max suwaków (ranges.ts → TITLE_RANGES). */

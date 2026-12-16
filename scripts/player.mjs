@@ -165,7 +165,8 @@ async function loadPic(url, owned) {
 /** Płótno → obraz odtwarzacza dawną drogą (PNG → <img>; źródło rysunków 2D bez zmian); bliźniak z płótna, gdy `twin` (nieprzezroczyste — zmierzone bajt w bajt). */
 async function picFromCanvas(c, owned, twin) {
   const up = twin ? await createImageBitmap(c, { premultiplyAlpha: "none" }).then((b) => owned.bmp(b), () => null) : null;
-  const img = await canvasToImage(c, owned);
+  // BMP z wątku roboczego zamiast kodowania PNG (przy 4K to sekundy czekania przed przejściem)
+  const img = await bmpImage(c, owned) ?? await canvasToImage(c, owned);
   c.width = 0; c.height = 0;
   return picOf(img, up);
 }
@@ -183,7 +184,15 @@ async function fitPic(pic, owned, max = revealMaxSide()) {
 }
 
 async function canvasToImage(c, owned) {
-  const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+  // OffscreenCanvas.convertToBlob, nie c.toBlob: toBlob koduje w „wolnej chwili” przeglądarki, której przy działającym
+  // Foundry brakuje — potrafiło czekać ok. 7 s
+  let blob = null;
+  if (globalThis.OffscreenCanvas) {
+    const o = new OffscreenCanvas(c.width, c.height);
+    o.getContext("2d").drawImage(c, 0, 0);
+    blob = await o.convertToBlob({ type: "image/png" }).catch(() => null);
+  }
+  blob ??= await new Promise((r) => c.toBlob(r, "image/png"));
   const url = URL.createObjectURL(blob);
   owned.push(url);
   return loadImage(url);
@@ -302,7 +311,15 @@ export class RevealPlayer {
     if (this.disposed) return;
     const max = await revealMaxSideAsync();
     if (this.disposed) return;
-    const [sketch, painted] = await Promise.all([fitPic(s0, this._owned, max), fitPic(p0, this._owned, max)]);
+    // od razu do rozmiaru, którego potrzebuje ekran (jedno zmniejszanie zamiast dwóch: do limitu GPU, potem do podglądu)
+    this.W = imgW(p0.src); this.H = imgH(p0.src); this.aspect = this.W / this.H;
+    // Clean/Cinematic: obraz stoi albo rusza się tylko ruchem własnego rodzaju
+    this.camera = isPlain(cfg.effectId) ? { zoom: null, sway: null } : { zoom: cfg.zoom, sway: cfg.sway };
+    this._layout();
+    const side = previewSide(this.perf.preview, this.frame.clientWidth ? this.frame : this.container, cameraMax(this.camera, this.aspect));
+    const limit = side > 0 ? Math.min(max, side) : max;
+    this._baseScale = Math.min(limit, this.W > this.H ? this.W : this.H) / Math.min(max, Math.max(this.W, this.H)); // ziarno papieru jak w pełnym
+    const [sketch, painted] = await Promise.all([fitPic(s0, this._owned, limit), fitPic(p0, this._owned, limit)]);
     if (this.disposed) return;
     this.W = imgW(painted.src); this.H = imgH(painted.src);
     // szkic o innym rozmiarze niż malunek: rdzeń zakłada ten sam rozmiar → przeskaluj szkic na rozmiar malunku
@@ -319,8 +336,6 @@ export class RevealPlayer {
     this._layout();
 
     this.aspect = this.W / this.H;
-    // Clean/Cinematic: obraz stoi albo rusza się tylko ruchem własnego rodzaju
-    this.camera = isPlain(cfg.effectId) ? { zoom: null, sway: null } : { zoom: cfg.zoom, sway: cfg.sway };
     // napis w ramce obrazu (jak w oryginale): rozmiar liter liczony od szerokości obrazu, nie okna; eksport składa go tak samo
     const barsPct = cfg.effectId === "cinematic" ? effectParamsOf(cfg).bars : 0;
     this.bars = Math.max(0, Math.min(20, barsPct || 0)) / 100; this._barsIn = 0;
@@ -378,7 +393,9 @@ export class RevealPlayer {
 
   /* ---- rozdzielczość podglądu */
   async _side_for(perf) {
-    const side = previewSide(perf.preview, this.container, cameraMax(this.camera, this.aspect));
+    // rozmiar obrazu NA EKRANIE (przy `cover` większy niż okno), z zapasem na ruch: płótno zmniejszane dopiero przez CSS, bez
+    // mipmap, „faluje” przy przybliżaniu
+    const side = previewSide(perf.preview, this.frame.clientWidth ? this.frame : this.container, cameraMax(this.camera, this.aspect));
     return side > 0 && Math.max(this.W, this.H) > side ? side : 0;
   }
 
@@ -429,7 +446,7 @@ export class RevealPlayer {
     const step = this._built ? async () => {} : yieldTask;
     const cfg = this.cfg, pics = await this._scaledImages(side), scale = pics.scale;
     if (stale()) return;
-    const sketch = pics.sketch.src, painted = pics.painted.src, pw = imgW(painted), ph = imgH(painted);
+    const sketch = pics.sketch.src, painted = pics.painted.src, pw = imgW(painted), ph = imgH(painted), grain = scale * (this._baseScale ?? 1);
     // Przebudowa w trakcie odtwarzania (auto-jakość): stare warstwy zostają na ekranie i dalej się renderują (_apply czyta
     // `_shown`), a nowe powstają w niewidocznym `stage` i wchodzą na ich miejsce dopiero gotowe (po whenReady) — bez pustej
     // klatki i bez nakładki szkicu cofniętej do p=0 na czas ponownej wektoryzacji.
@@ -443,7 +460,7 @@ export class RevealPlayer {
       host = stage;
     } else this._teardownLayers();
     this._side = side;
-    const sw = (p) => (typeof p.paperScale === "number" ? { ...p, paperScale: p.paperScale * scale } : p); // ziarno papieru w uv jak w oryginale
+    const sw = (p) => (typeof p.paperScale === "number" ? { ...p, paperScale: p.paperScale * grain } : p); // ziarno papieru w uv jak w oryginale
     const params = effectParamsOf(cfg);
     const mkCanvas = (cls) => { const c = document.createElement("canvas"); c.className = `sr-canvas ${cls}`; return c; };
 
@@ -625,7 +642,7 @@ export class RevealPlayer {
     const t = p * total;
     const effectProgress = Math.max(0, Math.min(1, (t - cs) / effectDur)); // cs = 0 bez fazy szkicu
     const introProgress = sec > 0 ? Math.min(1, t / sec) : 1;
-    const introOpacity = overlap ? 1 - smooth(0.55, 0.95, effectProgress) : 1;
+    const introOpacity = overlap ? 1 - smooth(0.85, 1, effectProgress) : 1; // ołówek widać, póki się rysuje
     const introVisible = sec > 0 && (overlap ? introOpacity > 0.001 : t < sec);
     return { effectProgress, introProgress, introOpacity, introVisible, ...glowAt(t, glowStart, glowSec) };
   }
