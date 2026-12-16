@@ -194,7 +194,7 @@ const STYLES = {
 // ───────────────────────────── opcje / sanityzacja / pola formularza ─────────────────────────────
 
 export const DEFAULT_TITLE = {
-  enabled: false, text: "Aleja za barem", subtitle: "Dreamhaven", appearAt: 0.6, style: "serif", place: "center",
+  enabled: false, fromScene: true, text: "Aleja za barem", subtitle: "", appearAt: 0.6, style: "serif", place: "center",
   hold: 0.9, exit: "blur", stay: 2.5, shade: 0.5, scale: 1,
 };
 
@@ -242,6 +242,17 @@ export function sanitizeTitle(raw) {
   return out;
 }
 
+/** Nazwa sceny dla graczy: nazwa w nawigacji, a bez niej nazwa sceny. */
+export const sceneTitle = (scene) => String(scene?.navName || scene?.name || "").trim();
+
+/** Konfiguracja reveal z tytułem wziętym ze sceny (gdy `title.fromScene`; bez sceny zostaje wpisany tekst). */
+export function withSceneTitle(config, scene) {
+  const title = config?.title, text = title?.fromScene ? sceneTitle(scene) : "";
+  if (!text) return config;
+  // „Dreamhaven” to dawny przykładowy podtytuł, zapisany w starych konfiguracjach
+  return { ...config, title: { ...title, text: cleanText(text), subtitle: title.subtitle === "Dreamhaven" ? "" : title.subtitle } };
+}
+
 const toOptions = (list) => list.map((o) => [o.value, o.label]);
 
 /**
@@ -253,6 +264,7 @@ const toOptions = (list) => list.map((o) => [o.value, o.label]);
  */
 export const TITLE_FIELDS = [
   { key: "enabled", label: "Napis", type: "check" },
+  { key: "fromScene", label: "Tytuł z nazwy sceny", type: "check", hint: "Nazwa w nawigacji, a bez niej nazwa sceny. Pole „Tytuł” liczy się, gdy to wyłączone albo nie ma sceny" },
   { key: "text", label: "Tytuł", type: "text", placeholder: "Tytuł" },
   { key: "subtitle", label: "Podtytuł", type: "text", placeholder: "(opcjonalny)" },
   { key: "style", label: "Styl", type: "select", options: toOptions(TITLE_STYLES) },

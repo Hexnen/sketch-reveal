@@ -17,6 +17,7 @@ import { bindPanoramaForm, panoramaFormHtml, readPanoramaForm } from "./panorama
 import { DEFAULT_PANORAMA, panoramaUrls, sanitizePanorama } from "./fx/panorama-config.mjs";
 import { GLOW_DETECT_DEFAULTS } from "../vendor/reveal-core.js";
 import { EFFECTS, isPlain } from "./fx/plain.mjs";
+import { withSceneTitle } from "./fx/title.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 import { T } from "./util.mjs";
@@ -198,6 +199,9 @@ export class RevealEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     return this.scene ? T("Editor.SceneTitle", { scene: this.scene.name }) : this.presetId ? T("Editor.EditTitle") : T("Editor.NewTitle");
   }
 
+  /** Konfiguracja do podglądu i eksportu: przy edycji sceny (albo splasha sceny) tytuł jak przy wejściu. */
+  get _playCfg() { return withSceneTitle(this.cfg, this.scene ?? this.custom?.scene); }
+
   get isTicker() { return !this.scene && this.meta.kind === "ticker"; }
   get isNewspaper() { return !this.scene && this.meta.kind === "newspaper"; }
   get isPanorama() { return !this.scene && this.meta.kind === "panorama"; }
@@ -305,7 +309,7 @@ export class RevealEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     const sketch = this.meta.sketch || (isPlain(this.cfg.effectId) ? this.meta.painted : "");
     if (!sketch || !this.meta.painted) return ui.notifications.warn(T("Editor.NeedImages"));
-    playSplash({ sketchUrl: sketch, paintedUrl: this.meta.painted, config: this.cfg, hints: this.hints ?? null, hintsStrict: !!this.hintsStrict });
+    playSplash({ sketchUrl: sketch, paintedUrl: this.meta.painted, config: this._playCfg, hints: this.hints ?? null, hintsStrict: !!this.hintsStrict });
   }
 
   /** „Zoptymalizuj obrazy”: kopie WebP ≤ 4096 px przez Media Optimizer; preset dostaje nowe ścieżki, oryginały zostają. */
@@ -372,7 +376,7 @@ export class RevealEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
   static async #onExportWebm() {
     this._collect();
-    exportRevealWebm({ sketchUrl: this.meta.sketch, paintedUrl: this.meta.painted, config: this.cfg, hints: this.hints ?? null, hintsStrict: !!this.hintsStrict, name: this.meta.name });
+    exportRevealWebm({ sketchUrl: this.meta.sketch, paintedUrl: this.meta.painted, config: this._playCfg, hints: this.hints ?? null, hintsStrict: !!this.hintsStrict, name: this.meta.name });
   }
 
   static async #onSubmit(event, form, formData) {

@@ -5,6 +5,7 @@ import { sanitizeTicker } from "./fx/ticker.mjs";
 import { applyNewspaperOverride, sanitizeNewspaper } from "./fx/newspaper.mjs";
 import { activeGM, getSetting } from "./sync.mjs";
 import { isPlain } from "./fx/plain.mjs";
+import { withSceneTitle } from "./fx/title.mjs";
 import { sanitizePanorama } from "./fx/panorama-config.mjs";
 import { panoramaSamples } from "./fx/panorama-samples.mjs";
 
@@ -264,7 +265,7 @@ function providedScene(scene) {
   Hooks.callAll(SCENE_HOOK, scene, out);
   const r = out.reveal;
   if (!r?.sketchUrl || !r?.paintedUrl) return null;
-  return { preset: null, hints: null, hintsStrict: false, sketchUrl: r.sketchUrl, paintedUrl: r.paintedUrl, config: sanitizeConfig(r.config),
+  return { preset: null, hints: null, hintsStrict: false, sketchUrl: r.sketchUrl, paintedUrl: r.paintedUrl, config: withSceneTitle(sanitizeConfig(r.config), scene),
     trigger: r.trigger === "view" ? "view" : "activate", name: String(r.name ?? "") };
 }
 
@@ -283,7 +284,7 @@ export function resolveSceneWith(scene, f) {
   if (!sketchUrl || !paintedUrl) return null;
   // podpowiedzi AI wykryto na obrazie presetu — przy innym obrazie malowanym (scena / tło) byłyby w złych miejscach
   const hintsFit = paintedUrl === preset.painted && preset.hints?.length;
-  return { preset, hints: hintsFit ? preset.hints : null, hintsStrict: hintsFit ? !!preset.hintsStrict : false, sketchUrl, paintedUrl, config, trigger: f.trigger === "view" ? "view" : "activate", name: preset.name };
+  return { preset, hints: hintsFit ? preset.hints : null, hintsStrict: hintsFit ? !!preset.hintsStrict : false, sketchUrl, paintedUrl, config: withSceneTitle(config, scene), trigger: f.trigger === "view" ? "view" : "activate", name: preset.name };
 }
 
 /**

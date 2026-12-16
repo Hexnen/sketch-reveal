@@ -129,7 +129,7 @@ export function armTransition(resolved, syncId = null) {
   const overlay = makeOverlay("sr-transition");
   overlay.style.setProperty("--sr-cover", isPlain(cfg.effectId) ? "#000000" : cfg.paper.paper ? cfg.paper.paperColor : "#ffffff");
   const stage = document.createElement("div");
-  stage.className = "sr-stage";
+  stage.className = "sr-stage sr-wait"; // płótno przed pierwszą klatką jest czarne: widać samą zasłonę aż do startu
   overlay.append(stage);
   const player = new RevealPlayer({ container: stage, sketchUrl: resolved.sketchUrl, paintedUrl: resolved.paintedUrl, config: cfg, fit: "cover", perf: clientPerf(), hints: resolved.hints, hintsStrict: resolved.hintsStrict });
   let cancelled = false;

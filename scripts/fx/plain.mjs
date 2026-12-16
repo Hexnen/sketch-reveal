@@ -74,6 +74,11 @@ const cinematic = {
 };
 
 export const PLAIN_EFFECTS = [clean, cinematic];
-export const EFFECTS = [...Core.EFFECTS, ...PLAIN_EFFECTS];
-export const getEffect = (id) => PLAIN_EFFECTS.find((e) => e.id === id) ?? Core.getEffect(id);
+/** Domyślne wartości inne niż w rdzeniu (vendor/ jest budowany z obcego repo, więc nie tam). */
+const OWN_DEFAULTS = { spread: { underpaintLag: 0.05 } };
+export const EFFECTS = [
+  ...Core.EFFECTS.map((e) => (OWN_DEFAULTS[e.id] ? { ...e, defaultParams: { ...e.defaultParams, ...OWN_DEFAULTS[e.id] } } : e)),
+  ...PLAIN_EFFECTS,
+];
+export const getEffect = (id) => EFFECTS.find((e) => e.id === id) ?? Core.getEffect(id);
 export const isPlain = (id) => PLAIN_EFFECTS.some((e) => e.id === id);
