@@ -4,6 +4,7 @@ import { MODULE_ID, defaultConfig, deepMerge, samplePath, sanitizeConfig } from 
 import { sanitizeTicker } from "./fx/ticker.mjs";
 import { applyNewspaperOverride, sanitizeNewspaper } from "./fx/newspaper.mjs";
 import { activeGM, getSetting } from "./sync.mjs";
+import { isPlain } from "./fx/plain.mjs";
 import { sanitizePanorama } from "./fx/panorama-config.mjs";
 import { panoramaSamples } from "./fx/panorama-samples.mjs";
 
@@ -276,10 +277,10 @@ export function resolveSceneWith(scene, f) {
   const preset = getPreset(f.presetId);
   if (!preset || isTicker(preset) || isNewspaper(preset) || isPanorama(preset)) return null;
   // flaga sceny może trzymać starą ścieżkę PNG wbudowanego przykładu (samplePath → WebP)
-  const sketchUrl = samplePath(f.sketch) || preset.sketch;
   const paintedUrl = samplePath(f.painted) || preset.painted || sceneBackground(scene);
-  if (!sketchUrl || !paintedUrl) return null;
   const config = sanitizeConfig(deepMerge(sanitizeConfig(preset.config), f.override ?? {}));
+  const sketchUrl = samplePath(f.sketch) || preset.sketch || (isPlain(config.effectId) ? paintedUrl : ""); // Clean/Cinematic: bez szkicu
+  if (!sketchUrl || !paintedUrl) return null;
   // podpowiedzi AI wykryto na obrazie presetu — przy innym obrazie malowanym (scena / tło) byłyby w złych miejscach
   const hintsFit = paintedUrl === preset.painted && preset.hints?.length;
   return { preset, hints: hintsFit ? preset.hints : null, hintsStrict: hintsFit ? !!preset.hintsStrict : false, sketchUrl, paintedUrl, config, trigger: f.trigger === "view" ? "view" : "activate", name: preset.name };

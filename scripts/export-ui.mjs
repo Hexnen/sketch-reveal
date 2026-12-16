@@ -1,6 +1,7 @@
 /* Interfejs eksportu WebM: okno opcji (rozdzielczość / klatkaż / jakość), nakładka z postępem i anulowaniem.
    Eksport jest OFFLINE (klatka po klatce) na osobnym, niewidocznym odtwarzaczu — nie zależy od szybkości komputera. */
 import { MODULE_ID, sanitizeConfig } from "./config.mjs";
+import { isPlain } from "./fx/plain.mjs";
 import * as X from "./fx/export.mjs";
 import { RevealPlayer } from "./player.mjs";
 
@@ -40,7 +41,7 @@ async function askOptions() {
 export async function exportRevealWebm(payload) {
   if (exporting) return ui.notifications.warn(T("Export.Busy"));
   if (!X.supported()) return ui.notifications.error(T("Export.Unsupported"));
-  if (!payload.sketchUrl || !payload.paintedUrl) return ui.notifications.warn(T("Editor.NeedImages"));
+  if ((!payload.sketchUrl && !isPlain(payload.config?.effectId)) || !payload.paintedUrl) return ui.notifications.warn(T("Editor.NeedImages"));
   const opts = await askOptions();
   if (!opts) return;
   // drugi eksport mógł wystartować, gdy to okno opcji było otwarte (dwa okna naraz) — sprawdź jeszcze raz po odpowiedzi

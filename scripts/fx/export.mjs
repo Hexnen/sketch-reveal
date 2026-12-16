@@ -409,6 +409,11 @@ export async function exportWebm({ player, options = {}, onProgress, signal } = 
       player.setProgress(p); // synchronicznie: efekt, szkic, rozbłysk, ślad, kamera i napis (title.update)
       await Promise.resolve(); // mikrozadania kopii WebGL (zaplanowane w setProgress) wykonują się przed tym
       drawScene(g, player.cam, cap, W, H);
+      if (player.barEls && player._barsIn > 0) { // pasy „Cinematic” leżą w ramce, poza kamerą (jak na ekranie, pod napisem)
+        const bar = Math.round(H * player.bars * player._barsIn);
+        g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.fillStyle = "#000";
+        g.fillRect(0, 0, W, bar); g.fillRect(0, H - bar, W, bar);
+      }
       const root = player.container.querySelector("[data-reveal-title]");
       if (root && getComputedStyle(root).visibility !== "hidden") {
         // napis jest dzieckiem ramki obrazu (nie kontenera) — ramka jest i kontenerem, i prostokątem kadrowania

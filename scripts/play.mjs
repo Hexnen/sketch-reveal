@@ -4,6 +4,7 @@
    Dwa kroki: "prepare" (każdy klient ładuje obrazy i buduje efekt za zasłoną) → "ready" → GM czeka na wszystkich
    aktywnych (albo na limit czasu) → "go" (wszyscy startują razem). */
 import { MODULE_ID, sanitizeConfig } from "./config.mjs";
+import { isPlain } from "./fx/plain.mjs";
 import { RevealPlayer, fetchImageBlob } from "./player.mjs";
 import { PanoramaPlayer } from "./panorama-play.mjs";
 import { sanitizePanorama } from "./fx/panorama-config.mjs";
@@ -126,7 +127,7 @@ export function armTransition(resolved, syncId = null) {
   if (syncId) syncClock(syncId); // różnica zegara względem aktywującego GM-a (wspólny start przejścia)
   const cfg = resolved.config;
   const overlay = makeOverlay("sr-transition");
-  overlay.style.setProperty("--sr-cover", cfg.paper.paper ? cfg.paper.paperColor : "#ffffff");
+  overlay.style.setProperty("--sr-cover", isPlain(cfg.effectId) ? "#000000" : cfg.paper.paper ? cfg.paper.paperColor : "#ffffff");
   const stage = document.createElement("div");
   stage.className = "sr-stage";
   overlay.append(stage);

@@ -38,7 +38,7 @@
     {{/unless}}
   </fieldset>
   {{else}}
-  <p class="notes">{{localize "SKETCHREVEAL.Editor.SceneNote"}}</p>
+  {{#if note}}<p class="notes">{{note}}</p>{{/if}}
   {{/unless}}
   {{{configHtml}}}
 </div>

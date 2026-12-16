@@ -4,6 +4,7 @@
    Warstwy w wrapperze kamery (stacking context): efekt, ślad szkicu, rozbłysk, nakładka szkicu; napis poza kamerą. */
 import * as Core from "../vendor/reveal-core.js";
 import { effectParamsOf, samplePath } from "./config.mjs";
+import { CINEMA_IN, getEffect, isPlain } from "./fx/plain.mjs";
 import { cameraActive, cameraMax, createCamera, oversampleStyle, swayActive } from "./fx/camera.mjs";
 import { GLOW_DEFAULT_OPTS, createCoverageProvider, createGlowLayer, glowAt, sanitizeGlow } from "./fx/glow.mjs";
 import {
@@ -227,6 +228,7 @@ export class RevealPlayer {
   constructor({ container, sketchUrl, paintedUrl, config, fit = "contain", perf, hints = null, hintsStrict = false, onPhase = null }) {
     this.onPhase = onPhase; this._ph0 = performance.now();
     this.container = container; this.sketchUrl = sketchUrl; this.paintedUrl = paintedUrl;
+    if (!sketchUrl && isPlain(config?.effectId)) this.sketchUrl = paintedUrl; // Clean/Cinematic obywają się bez szkicu
     this.cfg = config; this.fit = fit; this.hints = hints; this.hintsStrict = hintsStrict;
     this.perfBase = sanitizePerf(perf ?? DEFAULT_PERF);
     this.perf = this.perfBase;
@@ -261,6 +263,30 @@ export class RevealPlayer {
     const k = (this.fit === "cover" ? Math.max : Math.min)(cw / this.W, ch / this.H);
     this.frame.style.width = `${this.W * k}px`;
     this.frame.style.height = `${this.H * k}px`;
+    this._layoutBars();
+  }
+
+  /* ---- pasy filmowe (Cinematic): wysokość i miejsce liczone od WIDOCZNEJ części ramki (przy `cover` ramka wystaje) */
+  _layoutBars() {
+    if (!this.barEls) return;
+    const fh = this.frame.clientHeight, ch = this.container.clientHeight || fh;
+    const off = Math.max(0, (fh - ch) / 2), h = Math.min(fh, ch) * this.bars * this._barsIn;
+    for (const [i, el] of this.barEls.entries()) {
+      el.style.height = `${h}px`;
+      el.style[i ? "bottom" : "top"] = `${off}px`;
+    }
+    // napis mieści się między pasami („na dole” nie leży na krawędzi pasa)
+    const title = this.frame.querySelector(":scope > .sr-title");
+    if (title) title.style.top = title.style.bottom = `${off + h}px`;
+  }
+
+  /** Wysokość pasów w chwili p osi (wjeżdżają razem z obrazem). */
+  _updateBars(p) {
+    if (!this.barEls) return;
+    const t = Math.max(0, Math.min(1, (p * this.total) / CINEMA_IN)), k = t * t * (3 - 2 * t);
+    if (k === this._barsIn) return;
+    this._barsIn = k;
+    this._layoutBars();
   }
 
   /** Diagnostyka: raport fazy przygotowania (czas od startu) — np. przez gniazdo do GM. */
@@ -293,8 +319,15 @@ export class RevealPlayer {
     this._layout();
 
     this.aspect = this.W / this.H;
-    this.camera = { zoom: cfg.zoom, sway: cfg.sway };
+    // Clean/Cinematic: obraz stoi albo rusza się tylko ruchem własnego rodzaju
+    this.camera = isPlain(cfg.effectId) ? { zoom: null, sway: null } : { zoom: cfg.zoom, sway: cfg.sway };
     // napis w ramce obrazu (jak w oryginale): rozmiar liter liczony od szerokości obrazu, nie okna; eksport składa go tak samo
+    const barsPct = cfg.effectId === "cinematic" ? effectParamsOf(cfg).bars : 0;
+    this.bars = Math.max(0, Math.min(20, barsPct || 0)) / 100; this._barsIn = 0;
+    if (this.bars > 0) { // przed napisem: napis leży na pasie
+      this.barEls = ["top", "bottom"].map((side) => { const e = document.createElement("div"); e.className = `sr-bar sr-bar-${side}`; return e; });
+      this.frame.append(...this.barEls);
+    }
     this.title = createTitle({ host: this.frame, opts: cfg.title, lite: this.perf.liteTitle });
     this._timeline();
     this.cameraCtl = createCamera({ el: this.cam, camera: this.camera, total: this.total, aspect: this.aspect });
@@ -324,15 +357,15 @@ export class RevealPlayer {
    * inaczej przy domyślnych ustawieniach zanik nigdy by się nie odegrał). Wołana też po awarii fazy szkicu.
    */
   _timeline() {
-    const cfg = this.cfg, intro = cfg.intro, glow = this.glowOpts = sanitizeGlow(cfg.glow ?? GLOW_DEFAULT_OPTS);
-    const useIntro = intro.enabled && !this._introFailed;
+    const cfg = this.cfg, intro = cfg.intro, plain = isPlain(cfg.effectId), glow = this.glowOpts = sanitizeGlow(cfg.glow ?? GLOW_DEFAULT_OPTS);
+    const useIntro = intro.enabled && !plain && !this._introFailed;
     this.sec = useIntro ? Math.max(0.2, intro.seconds) : 0;
     this.colorAt = Math.max(0, Math.min(100, intro.colorAt ?? 100)) / 100;
     this.overlap = this.sec > 0 && this.colorAt < 1;
     this.cs = this.sec * this.colorAt;
     const params = effectParamsOf(cfg);
     this.effectDur = typeof params.duration === "number" ? params.duration : 6;
-    this.glowSec = glow.enabled ? Math.max(0.1, glow.params.duration) : 0;
+    this.glowSec = glow.enabled && !plain ? Math.max(0.1, glow.params.duration) : 0;
     this.glowStart = this.cs + this.effectDur * Math.max(0, Math.min(100, glow.from ?? 100)) / 100;
     let total = this.glowSec > 0 ? Math.max(this.sec, this.cs + this.effectDur, this.glowStart + this.glowSec) : Math.max(this.sec, this.cs + this.effectDur);
     // napis pojawia się w chwili appearAt × oś bazowa (jak dotąd), a jego własny zegar trwa D s — oś dostaje ogon, żeby zanik
@@ -418,7 +451,7 @@ export class RevealPlayer {
     this.effectCanvas = mkCanvas("sr-effect");
     host.append(this.effectCanvas);
     this.effectCanvas.width = pw; this.effectCanvas.height = ph;
-    this.effect = Core.getEffect(cfg.effectId).create(this.effectCanvas);
+    this.effect = getEffect(cfg.effectId).create(this.effectCanvas);
     await step(); // kontekst i programy efektu osobno od uploadu obrazów (stall-audit 2026-12-04: razem 52–87 ms jednego zadania)
     if (stale()) return;
     const effSketch = this.overlap ? await blankImage(pw, ph, this._owned) : sketch;
@@ -430,7 +463,7 @@ export class RevealPlayer {
     // nie mogą zmienić klatki, którą czyta (asynchroniczny preprocessing efektu biegnie dalej między zadaniami)
     // pierwsza budowa: odczyt przez bufor GPU (polecenie odczytu w tym zadaniu, piksele po sygnale fence — bez czekania na GPU
     // w wątku głównym); przebudowa w trakcie odtwarzania — jak dawniej, w jednym zadaniu
-    const wantSeam = cfg.intro.enabled && this.sec > 0 && !this.overlap;
+    const wantSeam = this.sec > 0 && !this.overlap;
     const seamP = wantSeam ? (this._built ? Promise.resolve(this._seamPixels(pw, ph)) : this._seamPixelsAsync(pw, ph)) : null;
     const eff = this.effect; // pokrycie należy do efektu TEGO kompletu (pole `effect` dostanie nowszy przy przebudowie)
     this.coverage = createCoverageProvider(() => eff, cfg.effectId);
@@ -438,7 +471,7 @@ export class RevealPlayer {
     if (stale()) return;
 
     // ślad szkicu pod malunkiem
-    if (cfg.residue > 0) {
+    if (cfg.residue > 0 && !isPlain(cfg.effectId)) {
       this.residue = createResidue({ host, sketchImage: sketch, percent: cfg.residue, onBlendChange: () => this._isolate() });
     }
     // rozbłysk
@@ -451,7 +484,7 @@ export class RevealPlayer {
       if (stale()) return;
     }
     // nakładka rysowania szkicu
-    if (cfg.intro.enabled && this.sec > 0) {
+    if (this.sec > 0) {
       this.introCanvas = mkCanvas("sr-intro");
       host.append(this.introCanvas);
       Object.assign(this.introCanvas.style, oversampleStyle(this.camera, this.aspect) ?? {});
@@ -611,6 +644,7 @@ export class RevealPlayer {
     }
     const m = this._at(p);
     this._lastP = p; this._lastM = m;
+    this._updateBars(p);
     const L = this._shown ?? this; // w trakcie przebudowy na żywo rysujemy komplet, który jest na ekranie
     try {
       L.effect.setProgress(m.effectProgress);

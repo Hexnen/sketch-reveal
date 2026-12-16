@@ -15,7 +15,8 @@ import { DEFAULT_NEWSPAPER, sanitizeNewspaper } from "./fx/newspaper.mjs";
 import { bindNewspaperForm, newspaperFormHtml, previewNewspaper } from "./newspaper-play.mjs";
 import { bindPanoramaForm, panoramaFormHtml, readPanoramaForm } from "./panorama-form.mjs";
 import { DEFAULT_PANORAMA, panoramaUrls, sanitizePanorama } from "./fx/panorama-config.mjs";
-import { EFFECTS, GLOW_DETECT_DEFAULTS } from "../vendor/reveal-core.js";
+import { GLOW_DETECT_DEFAULTS } from "../vendor/reveal-core.js";
+import { EFFECTS, isPlain } from "./fx/plain.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 import { T } from "./util.mjs";
@@ -166,10 +167,15 @@ export class RevealEditor extends HandlebarsApplicationMixin(ApplicationV2) {
    * @param {object} [o.preset]  edycja presetu (nowy = bez id)
    * @param {Scene}  [o.scene]   edycja nadpisań konfiguracji sceny
    */
-  constructor({ preset, scene, ...options } = {}) {
+  constructor({ preset, scene, custom, ...options } = {}) {
     super(options);
     this.scene = scene ?? null;
-    if (scene) {
+    // obca konfiguracja (api.editConfig, np. splash z Moinens AI Gen): te same pola, a zapis oddaje ją wywołującemu
+    this.custom = custom ?? null;
+    if (custom) {
+      this.cfg = sanitizeConfig(custom.config);
+      this.meta = { name: custom.name ?? "", kind: "transition", sketch: samplePath(custom.sketch) || "", painted: samplePath(custom.painted) || "" };
+    } else if (scene) {
       // bazą jest konfiguracja presetu NIEZALEŻNIE od „włączone”/obrazów (inaczej edycja wyłączonej sceny kasowałaby nadpisania)
       const f = sceneFlags(scene), preset = getPreset(f.presetId);
       this.base = preset ? sanitizeConfig(preset.config) : defaultConfig();
@@ -188,6 +194,7 @@ export class RevealEditor extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   get title() {
+    if (this.custom) return this.custom.title || T("Editor.EditTitle");
     return this.scene ? T("Editor.SceneTitle", { scene: this.scene.name }) : this.presetId ? T("Editor.EditTitle") : T("Editor.NewTitle");
   }
 
@@ -199,7 +206,8 @@ export class RevealEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     const ticker = this.isTicker, paper = this.isNewspaper, pano = this.isPanorama;
     const noImages = ticker || paper || pano;
     return {
-      sceneMode: !!this.scene,
+      sceneMode: !!this.scene || !!this.custom,
+      note: this.custom ? this.custom.note ?? "" : this.scene ? T("Editor.SceneNote") : "",
       isTicker: ticker,
       noImages,
       meta: this.meta,
@@ -208,10 +216,10 @@ export class RevealEditor extends HandlebarsApplicationMixin(ApplicationV2) {
       configHtml: ticker ? tickerFormHtml(this.ticker, { onAir: !!this.presetId && onAirPresetId() === this.presetId })
         : paper ? newspaperFormHtml(this.newspaper)
         : pano ? panoramaFormHtml(this.panorama)
-        : configFormHtml(this.cfg, this.scene ? "" : this._aiHtml()),
+        : configFormHtml(this.cfg, this.scene || this.custom ? "" : this._aiHtml()),
       saveLabel: T("Editor.Save"),
-      canOptimize: !noImages && !this.scene && !!optimizerApi(), // przycisk tylko gdy działa moduł Media Optimizer (Local)
-      canAi: !noImages && !this.scene && !!aiApi(), // generowanie obrazów tylko gdy działa moduł AI Image Gen (i jesteś GM-em)
+      canOptimize: !noImages && !this.scene && !this.custom && !!optimizerApi(), // przycisk tylko gdy działa moduł Media Optimizer (Local)
+      canAi: !noImages && !this.scene && !this.custom && !!aiApi(), // generowanie obrazów tylko gdy działa moduł AI Image Gen (i jesteś GM-em)
       aiBusy: aiBusy(this._aiKey), // trwająca generacja przeżywa re-render edytora: oba przyciski zostają wyłączone
     };
   }
@@ -295,8 +303,9 @@ export class RevealEditor extends HandlebarsApplicationMixin(ApplicationV2) {
       if (!sanitizePanorama(this.panorama).layers.length) return ui.notifications.warn(T("Pano.NeedLayers"));
       return playSplash({ panorama: this.panorama });
     }
-    if (!this.meta.sketch || !this.meta.painted) return ui.notifications.warn(T("Editor.NeedImages"));
-    playSplash({ sketchUrl: this.meta.sketch, paintedUrl: this.meta.painted, config: this.cfg, hints: this.hints ?? null, hintsStrict: !!this.hintsStrict });
+    const sketch = this.meta.sketch || (isPlain(this.cfg.effectId) ? this.meta.painted : "");
+    if (!sketch || !this.meta.painted) return ui.notifications.warn(T("Editor.NeedImages"));
+    playSplash({ sketchUrl: sketch, paintedUrl: this.meta.painted, config: this.cfg, hints: this.hints ?? null, hintsStrict: !!this.hintsStrict });
   }
 
   /** „Zoptymalizuj obrazy”: kopie WebP ≤ 4096 px przez Media Optimizer; preset dostaje nowe ścieżki, oryginały zostają. */
@@ -368,6 +377,7 @@ export class RevealEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
   static async #onSubmit(event, form, formData) {
     this._collect();
+    if (this.custom) { await this.custom.onSave?.(foundry.utils.deepClone(this.cfg)); return; }
     if (this.scene) {
       // parametry efektu są w configu „rzadkie” (bez wartości domyślnych) — diff na rzadkich blokach nie umiałby cofnąć
       // parametru do domyślnej; porównujemy więc postać gęstą (defaultParams + zmiany)

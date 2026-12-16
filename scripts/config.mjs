@@ -1,6 +1,7 @@
 /* Schemat konfiguracji reveal (preset i nadpisania sceny), domyślne wartości, scalanie i sanityzacja.
    Wszystko serializowalne (JSON) — trafia do ustawienia świata i do flag sceny. */
 import * as Core from "../vendor/reveal-core.js";
+import { EFFECTS, getEffect } from "./fx/plain.mjs";
 import { DEFAULT_SWAY, DEFAULT_ZOOM, sanitizeSway, sanitizeZoom } from "./fx/camera.mjs";
 import { GLOW_DEFAULT_OPTS, sanitizeGlow } from "./fx/glow.mjs";
 import { DEFAULT_RESIDUE, sanitizeResidue } from "./fx/residue.mjs";
@@ -16,7 +17,7 @@ export const samplePath = (u) => (typeof u === "string" ? u.replace(OLD_SAMPLE_P
 
 
 export function defaultConfig() {
-  const eff = Core.EFFECTS[0];
+  const eff = EFFECTS[0];
   return {
     effectId: eff.id,
     effectParams: {},            // tylko zmienione względem effect.defaultParams, per efekt
@@ -63,10 +64,10 @@ export function sanitizeConfig(raw) {
   const def = defaultConfig();
   if (!isObj(raw)) return def;
   const c = { ...def };
-  if (typeof raw.effectId === "string" && Core.EFFECTS.some((e) => e.id === raw.effectId)) c.effectId = raw.effectId;
+  if (typeof raw.effectId === "string" && EFFECTS.some((e) => e.id === raw.effectId)) c.effectId = raw.effectId;
   if (isObj(raw.effectParams)) {
     c.effectParams = {};
-    for (const e of Core.EFFECTS) {
+    for (const e of EFFECTS) {
       if (!isObj(raw.effectParams[e.id])) continue;
       const enums = Object.fromEntries((e.choiceSpecs ?? []).map((s) => [s.key, s.options]));
       const p = like(e.defaultParams, raw.effectParams[e.id], enums);
@@ -113,6 +114,6 @@ export function sanitizeConfig(raw) {
 
 /** Parametry efektu (defaultParams + zmiany + papier) — ten sam kształt co `effectParamsOf` + paperWiring w harnessie. */
 export function effectParamsOf(cfg) {
-  const eff = Core.getEffect(cfg.effectId);
+  const eff = getEffect(cfg.effectId);
   return { ...eff.defaultParams, ...(cfg.effectParams[eff.id] ?? {}), ...cfg.paper };
 }

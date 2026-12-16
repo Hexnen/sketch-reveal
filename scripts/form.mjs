@@ -2,6 +2,7 @@
    Używany przez edytor presetu i edytor nadpisań sceny. Nazwy pól = ścieżki w konfiguracji ("intro.params.order").
    Sekcje fx (napis, kamera, ślad szkicu, rozbłysk) są opisane własnymi *_FIELDS i renderowane generycznie. */
 import * as Core from "../vendor/reveal-core.js";
+import { EFFECTS, getEffect, isPlain } from "./fx/plain.mjs";
 import { SWAY_FIELDS, ZOOM_FIELDS } from "./fx/camera.mjs";
 import { GLOW_FIELDS } from "./fx/glow.mjs";
 import { RESIDUE_FIELD } from "./fx/residue.mjs";
@@ -65,24 +66,26 @@ export function applyShowIf(root) {
 
 /* ---------------------------------------------------------------- efekt koloru */
 function effectFields(cfg) {
-  const eff = Core.getEffect(cfg.effectId);
+  const eff = getEffect(cfg.effectId);
   const cur = { ...eff.defaultParams, ...(cfg.effectParams[eff.id] ?? {}) };
   const base = `effectParams.${eff.id}`;
   const rows = eff.paramSpecs.filter((s) => !PAPER_KEYS.has(s.key)).map((s) => group(s.label, slider(`${base}.${s.key}`, cur[s.key], s.min, s.max, s.step), s.hint));
-  for (const c of eff.choiceSpecs ?? []) rows.push(group(c.label, select(`${base}.${c.key}`, cur[c.key], c.options.map((o) => [o, o]))));
+  for (const c of eff.choiceSpecs ?? []) rows.push(group(c.label, select(`${base}.${c.key}`, cur[c.key], c.options.map((o) => [o, c.labels?.[o] ?? o]))));
   return rows.join("");
 }
 
 /** HTML wszystkich sekcji konfiguracji. `extraSections` — dodatkowe fieldsety (np. rozbłysk) wstawiane przed „Zakończenie”. */
 export function configFormHtml(cfg, extraSections = "") {
-  const eff = select("effectId", cfg.effectId, Core.EFFECTS.map((e) => [e.id, e.label]));
+  const eff = select("effectId", cfg.effectId, EFFECTS.map((e) => [e.id, e.label]));
   const i = cfg.intro, ip = i.params, p = cfg.paper;
+  // rodzaje bez szkicu i farby: te sekcje nic by nie zmieniały
+  const plain = isPlain(cfg.effectId), drawn = (html) => (plain ? "" : html);
   return `
   <fieldset><legend>${L("Section.Effect")}</legend>
     ${group(L("Field.Effect"), eff)}
     <div class="sr-effect-fields">${effectFields(cfg)}</div>
   </fieldset>
-  <fieldset><legend>${L("Section.Intro")}</legend>
+  ${drawn(`<fieldset><legend>${L("Section.Intro")}</legend>
     ${group(L("Field.IntroEnabled"), check("intro.enabled", i.enabled), L("Hint.Intro"))}
     ${group(L("Field.IntroSeconds"), slider("intro.seconds", i.seconds, 0.5, 30, 0.5))}
     ${group(L("Field.IntroColorAt"), slider("intro.colorAt", i.colorAt, 0, 100, 5), L("Hint.ColorAt"))}
@@ -103,17 +106,17 @@ export function configFormHtml(cfg, extraSections = "") {
   </fieldset>
   <fieldset><legend>${L("Section.Residue")}</legend>
     ${fieldsHtml("", [RESIDUE_FIELD], cfg)}
-  </fieldset>
+  </fieldset>`)}
   <fieldset><legend>${L("Section.Title")}</legend>
     ${fieldsHtml("title.", TITLE_FIELDS, cfg.title)}
   </fieldset>
-  <fieldset><legend>${L("Section.Glow")}</legend>
+  ${drawn(`<fieldset><legend>${L("Section.Glow")}</legend>
     ${fieldsHtml("glow.", GLOW_FIELDS.filter((x) => x.group !== "detect"), cfg.glow)}
     <details class="sr-adv"><summary>${esc(L("Section.Detect"))}</summary>
       ${fieldsHtml("glow.", GLOW_FIELDS.filter((x) => x.group === "detect").map((x) => ({ ...x, advanced: false })), cfg.glow)}
     </details>
     ${extraSections}
-  </fieldset>
+  </fieldset>`)}
   <fieldset><legend>${L("Section.Ending")}</legend>
     ${group(L("Field.HoldSec"), slider("holdSec", cfg.holdSec, 0, 60, 0.5), L("Hint.Hold"))}
     ${group(L("Field.PlayerSkip"), check("playerSkip", cfg.playerSkip), L("Hint.PlayerSkip"))}

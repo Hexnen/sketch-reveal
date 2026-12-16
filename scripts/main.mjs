@@ -86,6 +86,8 @@ life.once("ready", () => {
     sceneHook: SCENE_HOOK, // inne moduły podają obrazy na wejście na scenę (store.mjs providedScene)
     openManager: () => apps().then((m) => m.RevealManager.open()),
     openKeys, // okno klucza OpenRouter (tylko GM)
+    // edytor konfiguracji reveal dla innych modułów (tylko GM): { title, note, name, config, sketch, painted, onSave(config) }
+    editConfig: (custom) => (game.user.isGM ? apps().then((m) => new m.RevealEditor({ custom }).render({ force: true })) : Promise.resolve(null)),
     // pasek wiadomości: „pokaż wszystkim” działa jak przełącznik (na antenie ↔ zdjęty)
     showToAll: (presetId) => (getPreset(presetId)?.kind === "ticker" ? toggleTicker(presetId) : apps().then((m) => m.showPresetToAll(presetId))),
     ticker: { start: startTicker, stop: stopTicker, toggle: toggleTicker, onAir: onAirPresetId, preview: previewTicker },
