@@ -142,14 +142,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /* ---- przejścia sceny: przygotowanie przed rysowaniem nowej sceny (Canvas#draw), odtwarzanie w canvasReady */
 function wrapDraw() {
   const proto = foundry.canvas.Canvas.prototype;
-  proto.draw = holdingDraw(proto.draw, {
+  const draw = proto.draw = holdingDraw(proto.draw, {
     current: () => canvas?.scene,
+    abandoned: cancelTransition,
     prepare: async (scene) => {
       const fresh = scene.id !== lastSceneId && !resolveNewspaperFor(scene);
       const r = fresh && resolveFor(scene, { fresh: firstDraw || sawSceneActivation(scene.id) });
       if (r) await holdTransition(scene, r);
     },
   });
+  // view() oglądanej sceny nie woła draw(), gdy płótno na niej stoi: powrót w czasie wstrzymania porzuca przełączenie
+  const sceneProto = CONFIG.Scene.documentClass.prototype, view = sceneProto.view;
+  sceneProto.view = function (...args) { draw.abandon(this.id); return view.apply(this, args); };
 }
 life.once("setup", wrapDraw);
 life.on("canvasInit", () => {

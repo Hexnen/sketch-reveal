@@ -75,3 +75,26 @@ test("BH8-SR2: klient wstrzymujący rysowanie zostaje w barierze; po porzuceniu 
     assert.equal(tgo(), 1);
   } finally { performance.now = real; }
 });
+
+// BH8W2-SR1: Scene#view oglądanej sceny rdzeń załatwia bez draw() (płótno jeszcze na niej stoi), więc powrót
+// do niej w czasie wstrzymania musi sam porzucić przełączenie.
+test("BH8W2-SR1: powrót do oglądanej sceny porzuca wstrzymaną", async () => {
+  const drawn = [];
+  let release, left = 0;
+  const draw = holdingDraw(async (scene) => { drawn.push(scene.id); }, {
+    current: () => ({ id: "A" }),
+    prepare: () => new Promise((r) => { release = r; }),
+    abandoned: () => { left++; },
+  });
+  assert.equal(draw.abandon("A"), false);   // nic nie czeka
+  const toB = draw({ id: "B" });
+  assert.equal(draw.abandon("B"), false);   // view() sceny, na którą idziemy
+  assert.equal(draw.abandon("A"), true);
+  release(); await toB;
+  assert.deepEqual(drawn, []);
+  assert.equal(left, 1);
+  const again = draw({ id: "B" });          // następne przełączenie działa jak zwykle
+  release(); await again;
+  assert.deepEqual(drawn, ["B"]);
+  assert.equal(draw.abandon("A"), false);   // po narysowaniu nic nie czeka
+});
