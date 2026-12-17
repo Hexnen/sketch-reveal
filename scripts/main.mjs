@@ -1,7 +1,8 @@
 import { T } from "./util.mjs";
 import { MODULE_ID, sanitizeConfig } from "./config.mjs";
+import { holdingDraw } from "./draw-hold.mjs";
 import {
-  armTransition, cancelTransition, noteLocalActivation, noteSceneActivation, preloadImages, takeLocalActivation, registerSocket, runTransition, playSplash, showSplashToAll, holdTransition, joinTransition, pendingSceneId, whenNoTransition,
+  armTransition, cancelTransition, noteLocalActivation, noteSceneActivation, preloadImages, takeLocalActivation, registerSocket, runTransition, playSplash, showSplashToAll, holdTransition, joinTransition, pendingSceneId, pendingElsewhere, whenNoTransition,
   runTransitionBarrier, sawSceneActivation, syncIdForScene, transitionReadyOnly, transitionSyncId,
 } from "./play.mjs";
 import { onAirPresetId, onPresetsChanged, onUserConnected, previewTicker, registerTickerState, restoreTicker, startTicker, stopTicker, tickerDebug, toggleTicker } from "./ticker-play.mjs";
@@ -139,19 +140,16 @@ function preloadScenes() {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---- przejścia sceny: przygotowanie przed rysowaniem nowej sceny (Canvas#draw), odtwarzanie w canvasReady */
-let drawCount = 0;
 function wrapDraw() {
-  const proto = foundry.canvas.Canvas.prototype, draw = proto.draw;
-  proto.draw = async function (scene, ...rest) {
-    const n = ++drawCount;
-    try {
-      const fresh = scene && scene.id !== lastSceneId && !resolveNewspaperFor(scene);
+  const proto = foundry.canvas.Canvas.prototype;
+  proto.draw = holdingDraw(proto.draw, {
+    current: () => canvas?.scene,
+    prepare: async (scene) => {
+      const fresh = scene.id !== lastSceneId && !resolveNewspaperFor(scene);
       const r = fresh && resolveFor(scene, { fresh: firstDraw || sawSceneActivation(scene.id) });
       if (r) await holdTransition(scene, r);
-    } catch (e) { console.error(`${MODULE_ID} | przygotowanie przejścia`, e); }
-    if (n !== drawCount) return this; // w trakcie przygotowania wybrano inną scenę: rysuje ją nowsze wywołanie
-    return draw.call(this, scene, ...rest);
-  };
+    },
+  });
 }
 life.once("setup", wrapDraw);
 life.on("canvasInit", () => {
@@ -163,7 +161,8 @@ life.on("canvasInit", () => {
   // przejście przygotowane przed rysowaniem tej sceny (holdTransition) zostaje; każde inne znika
   const prepared = !!scene && !sameScene && pendingSceneId() === scene.id;
   if (prepared) { cancelNewspaper(); joinTransition(syncIdForScene(scene.id)); return; }
-  cancelTransition();
+  // przerysowanie oglądanej sceny nie anuluje przejścia, które czeka na inną (holdTransition)
+  if (!(sameScene && pendingElsewhere(scene.id))) cancelTransition();
   if (!scene || sameScene) { // przeładowanie tej samej sceny (np. zmiana ustawień) nie odpala przejścia
     cancelNewspaper();
     // ...ale aktywacja tej sceny i tak zgłasza gotowość, żeby bariera GM-a nie czekała na ten klient 60 s
@@ -186,7 +185,8 @@ life.on("canvasReady", () => { runTransition(); runNewspaper(); });
 life.on("canvasTearDown", (cv, options) => {
   // puste płótno (scena zdjęta, brak poziomu): v14 pomija wtedy canvasInit — powrót do tej samej sceny to nowe wejście
   if (!options?.nextScene || !options?.nextLevel) lastSceneId = null;
-  if (pendingSceneId() !== (options?.nextScene?.id ?? null) || !pendingSceneId()) cancelTransition();
+  const redraw = !!options?.nextScene && options.nextScene.id === cv.scene?.id && pendingElsewhere(cv.scene.id);
+  if (!redraw && (pendingSceneId() !== (options?.nextScene?.id ?? null) || !pendingSceneId())) cancelTransition();
   onTearDownNewspaper(options);
 });
 

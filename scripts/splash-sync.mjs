@@ -219,6 +219,7 @@ export function registerSocket() {
   // synchronizacja zegara: inicjator odpowiada swoim czasem
   busOn("tsync", (msg) => { if (typeof msg.id === "string" && typeof msg.userId === "string" && typeof msg.page === "string" && runs.has(msg.id)) busEmit({ action: "tsync-r", id: msg.id, to: msg.userId, page: msg.page.slice(0, 64), c0: msg.c0, g: epoch() }); });
   busOn("tsync-r", (msg) => { if (typeof msg.id === "string") onTsyncReply(msg); });
+  busOn("holding", (msg) => { if (typeof msg.id === "string") onHolding(msg); });
   busOn("preload", (msg) => { preloadImages(msg.urls); });
   // gniazdo nie jest uwierzytelnione: faza/userId nie-string wywaliłyby panel GM-a (phaseLabel → startsWith) co 500 ms
   busOn("phase", (msg) => { if (typeof msg.id === "string" && typeof msg.userId === "string" && typeof msg.phase === "string" && runs.has(msg.id)) Hooks.callAll("sketchReveal.phase", msg); });
@@ -277,6 +278,18 @@ function reportTransitionReady(id) {
   if (runs.has(id)) onReady(msg); else busEmit(msg);
 }
 
+/* Klient, który wstrzymuje rysowanie nowej sceny (holdTransition), ma w `viewedScene` wciąż starą — bez tego zgłoszenia
+   bariera odliczałaby go po 5 s i wolniej przygotowujący się startowaliby osobno. */
+function onHolding({ id, userId, on }) {
+  const r = runs.get(id);
+  if (!r?.holding || typeof userId !== "string" || !r.expected.has(userId)) return;
+  if (on) r.holding.add(userId); else r.holding.delete(userId);
+}
+function reportHolding(id, on) {
+  const msg = { action: "holding", id, userId: game.user.id, on };
+  if (runs.has(id)) onHolding(msg); else busEmit(msg);
+}
+
 /** Klient: zgłoś gotowość, poczekaj na „tgo” i odczekaj do wspólnego czasu startu. */
 async function transitionStart(id, isClosed) {
   let waiter = null;
@@ -318,7 +331,7 @@ export function transitionReadyOnly(id) { reportTransitionReady(id); }
  */
 export async function runTransitionBarrier(sceneId, syncId) {
   const expected = new Set(game.users.filter((u) => u.active && !isRecordingCamera(u)).map((u) => u.id));
-  const run = { ready: new Set(), failed: new Set(), expected, wake: () => {}, cancelled: false };
+  const run = { ready: new Set(), failed: new Set(), holding: new Set(), expected, wake: () => {}, cancelled: false };
   // syncId jest stały dla sceny: ponowna aktywacja tej samej sceny, zanim poprzednia bariera skończyła, zastępuje ją
   // (stara nie może wysłać „tgo” nowej sesji ani usunąć jej wpisu)
   const prev = runs.get(syncId);
@@ -329,7 +342,7 @@ export async function runTransitionBarrier(sceneId, syncId) {
   const stillWaiting = () => [...expected].filter((u) => {
     const user = game.users.get(u);
     if (!user?.active || run.ready.has(u)) return false;
-    if (performance.now() - t0 > 5000 && user.viewedScene && user.viewedScene !== sceneId) return false; // ogląda inną scenę
+    if (performance.now() - t0 > 5000 && user.viewedScene && user.viewedScene !== sceneId && !run.holding.has(u)) return false; // ogląda inną scenę
     return true;
   });
   const allDone = new Promise((res) => {
@@ -349,4 +362,4 @@ export async function runTransitionBarrier(sceneId, syncId) {
   }
 }
 
-export { sleep, READY_TIMEOUT_MS, syncClock, reportTransitionReady, transitionStart };
+export { sleep, READY_TIMEOUT_MS, syncClock, reportTransitionReady, transitionStart, reportHolding };

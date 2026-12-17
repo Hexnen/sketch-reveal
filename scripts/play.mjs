@@ -10,7 +10,7 @@ import { PanoramaPlayer } from "./panorama-play.mjs";
 import { sanitizePanorama } from "./fx/panorama-config.mjs";
 import { clientPerf } from "./store.mjs";
 import { canSkipOverlay } from "./sync.mjs";
-import { sleep, READY_TIMEOUT_MS, syncClock, reportTransitionReady, transitionStart } from "./splash-sync.mjs";
+import { sleep, READY_TIMEOUT_MS, syncClock, reportTransitionReady, transitionStart, reportHolding, sawSceneActivation as sawActivation, transitionSyncId as syncIdOf } from "./splash-sync.mjs";
 export { createSyncHud } from "./sync-hud.mjs";
 export { showSplashToAll, preloadForAll, broadcastClose, registerSocket, transitionSyncId, noteSceneActivation, noteLocalActivation, takeLocalActivation, sawSceneActivation, syncIdForScene, prepareTransitionSync, awaitTransitionGo, transitionReadyOnly, runTransitionBarrier } from "./splash-sync.mjs";
 
@@ -125,6 +125,8 @@ let pending = null; // { sceneId, overlay, player, ready, cfg, setSync(id), show
 const PREPARE_WAIT_MS = 30000; // dłużej nie trzymamy starej sceny — reszta przygotowania dzieje się pod zrzutem
 
 export const pendingSceneId = () => pending?.sceneId ?? null;
+/** Czeka przejście przygotowane dla INNEJ sceny niż `sceneId` (jej rysowanie jest wstrzymane). */
+export const pendingElsewhere = (sceneId) => !!pending?.sceneId && pending.sceneId !== sceneId;
 /** Po przejściu (albo od razu, gdy żadne nie gra): ciężkie rozgrzewki nie przycinają reveala. */
 export async function whenNoTransition() { while (pending || currentTransition) await sleep(500); }
 
@@ -160,11 +162,15 @@ function snapshot() {
 /** Przed rysowaniem nowej sceny: przygotuj przejście przy starej na ekranie, potem przykryj ją jej zrzutem. */
 export async function holdTransition(scene, resolved) {
   const t = armTransition(resolved, null, scene.id);
+  // bariera GM-a: ten klient nadal „ogląda” starą scenę, ale dojdzie — nie odliczaj go jako oglądającego inną
+  const syncId = sawActivation(scene.id) ? syncIdOf(scene.id) : null;
+  if (syncId) reportHolding(syncId, true);
   const textures = Promise.resolve().then(() => foundry.canvas.TextureLoader.loadSceneTextures(scene, { expireCache: false })).catch(() => {});
   const t0 = performance.now();
   await Promise.race([Promise.all([t.ready.then(() => { t.readyMs = Math.round(performance.now() - t0); }), textures.then(() => { t.texturesMs = Math.round(performance.now() - t0); })]), sleep(PREPARE_WAIT_MS)]);
   console.debug(`${MODULE_ID} | przejście gotowe: reveal ${t.readyMs} ms, tekstury ${t.texturesMs} ms`);
   if (pending === t) t.show();
+  else if (syncId && pending?.sceneId !== scene.id) reportHolding(syncId, false); // porzucone: inna scena
 }
 
 export function armTransition(resolved, syncId = null, sceneId = null) {
@@ -209,7 +215,8 @@ export function cancelTransition() { pending?.cancel(); }
 /** canvasReady: odtwórz przygotowane przejście i rozpłyń nakładkę w żywą scenę. */
 export async function runTransition() {
   const t = pending;
-  if (!t) return;
+  // przerysowanie starej sceny w trakcie wstrzymania: przejście należy do następnej, nie do tej
+  if (!t || (t.sceneId && t.sceneId !== canvas.scene?.id)) return;
   clearTimeout(t.guard);
   const { overlay, player, cfg } = t;
   t.show(); // gdyby scena dorysowała się bez holdTransition

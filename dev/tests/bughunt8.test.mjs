@@ -1,0 +1,77 @@
+// Bughunt 8 (2026-12-17): przejście wstrzymujące rysowanie nowej sceny (Canvas#draw).
+//   node --test "dev/tests/*.test.mjs"   (z folderu modułu)
+// - BH8-SR1: przerysowanie oglądanej sceny w trakcie wstrzymania nie gubi przełączenia na nową.
+// - BH8-SR2: bariera GM-a nie odlicza po 5 s klienta, który jeszcze przygotowuje nową scenę.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { holdingDraw } from "../../scripts/draw-hold.mjs";
+
+test("BH8-SR1: draw() oglądanej sceny nie porzuca wstrzymanej zmiany", async () => {
+  const drawn = [];
+  let viewed = { id: "A" }, release;
+  const draw = holdingDraw(async (scene) => { drawn.push(scene?.id ?? "current"); }, {
+    current: () => viewed,
+    prepare: (scene) => (scene.id === "B" ? new Promise((r) => { release = r; }) : Promise.resolve()),
+  });
+  const toB = draw({ id: "B" });
+  await draw();               // np. zmiana pogody na A
+  await draw({ id: "A" });    // np. zmiana poziomu na A
+  release(); await toB;
+  assert.deepEqual(drawn, ["current", "A", "B"]);
+});
+
+test("BH8-SR1: nowsza zmiana sceny (także na pustą) porzuca wstrzymaną", async () => {
+  for (const next of [{ id: "C" }, null]) {
+    const drawn = [];
+    let release;
+    const draw = holdingDraw(async (scene) => { drawn.push(scene?.id ?? "blank"); }, {
+      current: () => ({ id: "A" }),
+      prepare: (scene) => (scene.id === "B" ? new Promise((r) => { release = r; }) : Promise.resolve()),
+    });
+    const toB = draw({ id: "B" });
+    await draw(next);
+    release(); await toB;
+    assert.deepEqual(drawn, [next?.id ?? "blank"]);
+  }
+});
+
+/* atrapy Foundry dla splash-sync (strona GM-a) */
+const _st = globalThis.setTimeout;
+globalThis.setTimeout = (...a) => { const t = _st(...a); t?.unref?.(); return t; };
+globalThis.Hooks = { on() {}, once() {}, off() {}, callAll() {}, call: () => true };
+const sent = [];
+let socketHandler = null;
+const users = [{ id: "gm", isGM: true, active: true, viewedScene: "B" }, { id: "p1", isGM: false, active: true, viewedScene: "A" }];
+Object.assign(users, { get: (id) => users.find((u) => u.id === id), activeGM: users[0] });
+globalThis.game = {
+  user: users[0], users, modules: new Map(), scenes: [], settings: { get() {} }, i18n: { localize: (k) => k, has: () => false },
+  socket: { emit: (_ch, msg) => sent.push(msg), on: (_ch, fn) => { socketHandler = fn; } },
+};
+globalThis.foundry = {
+  utils: { randomID: () => "id", deepClone: (o) => structuredClone(o) },
+  data: { fields: { BooleanField: class {} } },
+  applications: { api: { ApplicationV2: class {}, HandlebarsApplicationMixin: (B) => class extends B {} } },
+};
+globalThis.CONFIG = { queries: {} };
+globalThis.canvas = {};
+globalThis.document = { createElement: () => ({ style: {} }), body: { append() {} }, addEventListener() {}, removeEventListener() {} };
+
+test("BH8-SR2: klient wstrzymujący rysowanie zostaje w barierze; po porzuceniu już nie", async () => {
+  const SS = await import("../../scripts/splash-sync.mjs");
+  SS.registerSocket();
+  const real = performance.now.bind(performance);
+  let skew = 0;
+  performance.now = () => real() + skew;
+  const tick = () => new Promise((r) => _st(r, 700));
+  const tgo = () => sent.filter((m) => m.action === "splash" && m.phase === "tgo").length;
+  try {
+    const barrier = SS.runTransitionBarrier("B", "t:B");
+    socketHandler({ action: "holding", id: "t:B", userId: "p1", on: true }, "p1");
+    SS.transitionReadyOnly("t:B");                 // GM gotowy
+    skew = 6000; await tick();
+    assert.equal(tgo(), 0, "p1 jeszcze przygotowuje — bez startu");
+    socketHandler({ action: "holding", id: "t:B", userId: "p1", on: false }, "p1");
+    await barrier;
+    assert.equal(tgo(), 1);
+  } finally { performance.now = real; }
+});
