@@ -1,6 +1,6 @@
 import { T } from "./util.mjs";
 import { MODULE_ID, sanitizeConfig } from "./config.mjs";
-import { holdingDraw } from "./draw-hold.mjs";
+import { holdingDraw, wrapView } from "./draw-hold.mjs";
 import {
   armTransition, cancelTransition, noteLocalActivation, noteSceneActivation, preloadImages, takeLocalActivation, registerSocket, runTransition, playSplash, showSplashToAll, holdTransition, joinTransition, pendingSceneId, pendingElsewhere, whenNoTransition,
   runTransitionBarrier, sawSceneActivation, syncIdForScene, transitionReadyOnly, transitionSyncId,
@@ -152,8 +152,7 @@ function wrapDraw() {
     },
   });
   // view() oglądanej sceny nie woła draw(), gdy płótno na niej stoi: powrót w czasie wstrzymania porzuca przełączenie
-  const sceneProto = CONFIG.Scene.documentClass.prototype, view = sceneProto.view;
-  sceneProto.view = function (...args) { draw.abandon(this.id); return view.apply(this, args); };
+  wrapView(MODULE_ID, CONFIG.Scene.documentClass.prototype, draw);
 }
 life.once("setup", wrapDraw);
 life.on("canvasInit", () => {

@@ -4,7 +4,7 @@
 // - BH8-SR2: bariera GM-a nie odlicza po 5 s klienta, który jeszcze przygotowuje nową scenę.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { holdingDraw } from "../../scripts/draw-hold.mjs";
+import { holdingDraw, wrapView } from "../../scripts/draw-hold.mjs";
 
 test("BH8-SR1: draw() oglądanej sceny nie porzuca wstrzymanej zmiany", async () => {
   const drawn = [];
@@ -97,4 +97,18 @@ test("BH8W2-SR1: powrót do oglądanej sceny porzuca wstrzymaną", async () => {
   release(); await again;
   assert.deepEqual(drawn, ["B"]);
   assert.equal(draw.abandon("A"), false);   // po narysowaniu nic nie czeka
+});
+
+// Bughunt 8 live: bezpośrednie nadpisanie Scene#view obok libWrappera innego modułu dawało ostrzeżenie o konflikcie.
+test("BH8L-SR: view() opakowany przez libWrapper, gdy jest", () => {
+  const calls = [], proto = { view(x) { return `view ${x}`; } }, original = proto.view;
+  const draw = { abandon: (id) => calls.push(id) };
+  let registered;
+  wrapView("sketch-reveal", proto, draw, { register: (...a) => { registered = a; } });
+  assert.equal(proto.view, original);
+  assert.deepEqual([registered[0], registered[1], registered[3]], ["sketch-reveal", "CONFIG.Scene.documentClass.prototype.view", "WRAPPER"]);
+  assert.equal(registered[2].call({ id: "A" }, original, 1), "view 1");
+  wrapView("sketch-reveal", proto, draw, undefined);
+  assert.equal(proto.view.call({ id: "B" }, 2), "view 2");
+  assert.deepEqual(calls, ["A", "B"]);
 });

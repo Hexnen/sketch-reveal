@@ -21,3 +21,11 @@ export function holdingDraw(draw, { current, prepare, abandoned }) {
   };
   return wrapper;
 }
+
+/* Scene#view: z libWrapperem przez libWrapper (inny moduł opakowuje tę samą metodę, np. Lock View, a obejście go daje
+   ostrzeżenie o konflikcie przy każdym wejściu do świata), bez niego wprost na prototypie. */
+export function wrapView(moduleId, proto, draw, libWrapper = globalThis.libWrapper) {
+  if (libWrapper) return void libWrapper.register(moduleId, "CONFIG.Scene.documentClass.prototype.view", function (wrapped, ...args) { draw.abandon(this.id); return wrapped(...args); }, "WRAPPER");
+  const view = proto.view;
+  proto.view = function (...args) { draw.abandon(this.id); return view.apply(this, args); };
+}
