@@ -76,6 +76,25 @@ test("BH8-SR2: klient wstrzymujący rysowanie zostaje w barierze; po porzuceniu 
   } finally { performance.now = real; }
 });
 
+// BH9W5: klient bez płótna (tryb „no canvas”, przerwa techniczna) nie ma viewedScene i nie wstrzymuje startu innych.
+test("BH9W5: bariera przejścia nie czeka 60 s na klienta bez płótna", async () => {
+  const SS = await import("../../scripts/splash-sync.mjs");
+  const real = performance.now.bind(performance);
+  let skew = 0;
+  performance.now = () => real() + skew;
+  const before = users[1].viewedScene;
+  users[1].viewedScene = null;
+  sent.length = 0;
+  try {
+    const barrier = SS.runTransitionBarrier("B", "t:B2");
+    SS.transitionReadyOnly("t:B2");                // GM gotowy
+    skew = 6000;
+    const done = await Promise.race([barrier.then(() => true), new Promise((r) => _st(r, 1500, false))]);
+    assert.equal(done, true, "start po 5 s");
+    assert.equal(sent.filter((m) => m.action === "splash" && m.phase === "tgo").length, 1);
+  } finally { performance.now = real; users[1].viewedScene = before; }
+});
+
 // BH8W2-SR1: Scene#view oglądanej sceny rdzeń załatwia bez draw() (płótno jeszcze na niej stoi), więc powrót
 // do niej w czasie wstrzymania musi sam porzucić przełączenie.
 test("BH8W2-SR1: powrót do oglądanej sceny porzuca wstrzymaną", async () => {

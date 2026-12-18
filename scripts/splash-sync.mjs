@@ -342,7 +342,8 @@ export async function runTransitionBarrier(sceneId, syncId) {
   const stillWaiting = () => [...expected].filter((u) => {
     const user = game.users.get(u);
     if (!user?.active || run.ready.has(u)) return false;
-    if (performance.now() - t0 > 5000 && user.viewedScene && user.viewedScene !== sceneId && !run.holding.has(u)) return false; // ogląda inną scenę
+    // inna scena albo żadna: klient bez płótna (tryb „no canvas”, gracz zablokowany przerwą techniczną) nigdy nie zgłosi gotowości
+    if (performance.now() - t0 > 5000 && user.viewedScene !== sceneId && !run.holding.has(u)) return false;
     return true;
   });
   const allDone = new Promise((res) => {
