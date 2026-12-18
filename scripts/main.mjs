@@ -145,6 +145,7 @@ function wrapDraw() {
   const draw = proto.draw = holdingDraw(proto.draw, {
     current: () => canvas?.scene,
     abandoned: cancelTransition,
+    gone: (scene) => game.scenes.get(scene.id) !== scene,
     prepare: async (scene) => {
       const fresh = scene.id !== lastSceneId && !resolveNewspaperFor(scene);
       const r = fresh && resolveFor(scene, { fresh: firstDraw || sawSceneActivation(scene.id) });
