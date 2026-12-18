@@ -84,7 +84,8 @@ export async function aiGuard(key, fn, onState) {
 /** Naturalny rozmiar obrazu z adresu (null, gdy się nie da pobrać/zdekodować). */
 async function imageSize(url) {
   try {
-    const res = await fetch(foundry.utils.getRoute(url));
+    // S3 / Forge / external pictures are full URLs: getRoute() would turn them into a "/https://..." path on this server
+    const res = await fetch(/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(url) ? url : foundry.utils.getRoute(url));
     if (!res.ok) return null;
     const bmp = await createImageBitmap(await res.blob());
     const size = { w: bmp.width, h: bmp.height };
